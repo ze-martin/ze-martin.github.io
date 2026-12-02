@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 import html
-import json
 import re
 import shutil
 from datetime import datetime, timezone
@@ -59,8 +58,6 @@ def report_content_score(path: Path) -> tuple[int, int, int]:
     text = path.read_text(encoding="utf-8", errors="ignore")
     matches = re.search(r"Partidos</span><b>(\d+)</b>", text)
     markets = re.search(r"Mercados</span><b>(\d+)</b>", text)
-    matches = re.search(r'data-report-matches="(\d+)"', text) or matches
-    markets = re.search(r'data-report-markets="(\d+)"', text) or markets
     has_audit = 1 if "Auditoría del modelo" in text else 0
     return (
         has_audit,
@@ -120,12 +117,6 @@ def copy_reports() -> list[dict[str, str]]:
     for source in html_files:
         target = REPORTS / source.name
         shutil.copy2(source, target)
-        audit = source.with_name(source.stem + '_auditoria.json')
-        if audit.exists():
-            payload = json.loads(audit.read_text(encoding='utf-8'))
-            if payload.get('schema') != 'sporting-report-audit-v1':
-                raise ValueError('Esquema de auditoría pública no admitido')
-            shutil.copy2(audit, REPORTS / audit.name)
 
     for source in visible_html_files:
         reports.append(
@@ -142,13 +133,7 @@ def copy_reports() -> list[dict[str, str]]:
         shutil.copy2(source, REPORTS / source.name)
 
     if visible_html_files:
-        latest_source = visible_html_files[0]
-        latest_text = latest_source.read_text(encoding='utf-8')
-        # latest.html lives at the root; report downloads and sibling revisions
-        # remain in reports/. Never rewrite external or already rooted links.
-        latest_text = re.sub(r'href="(protocolo_[^"/]+\.(?:html|csv|json))"',
-                             r'href="reports/\1"', latest_text)
-        (SITE / 'latest.html').write_text(latest_text, encoding='utf-8')
+        shutil.copy2(visible_html_files[0], SITE / "latest.html")
 
     return reports
 
@@ -230,6 +215,7 @@ def write_index(reports: list[dict[str, str]]) -> None:
     <div class="meta">Publicado automáticamente con GitHub Pages · Generado: {html.escape(generated)}</div>
   </header>
   <main>
+    <section class="card"><h2>Ficha por partido</h2><a class="primary" href="fichas.html">Abrir fichas de partidos</a><p class="meta">Comparaciones, xG, forma, plantilla, árbitro y mercados originales con sus muestras y relojes.</p></section>
     <section class="card"><h2>Agenda y sugerencias automáticas</h2><a class="primary" href="automatico.html#agenda">Partidos de mañana</a> · <a href="automatico.html#sugerencias">Sugerencias T−60</a></section>
     <section class="card"><h2>Dashboard de decisiones y resultados</h2><a class="primary" href="dashboard.html">Abrir dashboard organizado</a><p class="meta">Principales, alternativas, jugadores y aciertos históricos separados. Ninguna selección es segura.</p></section>
     <section class="card">
@@ -261,6 +247,9 @@ def main() -> None:
     write_index(reports)
     from build_dashboard import build
     build(SITE / 'dashboard.html')
+    if (OUTPUTS / 'match_cards.json').exists():
+        from build_match_cards import render
+        render(SITE / 'fichas.html')
     performance = OUTPUTS / 'performance_summary.json'
     if performance.exists():
         shutil.copy2(performance, SITE / 'performance_summary.json')

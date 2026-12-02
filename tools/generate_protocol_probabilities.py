@@ -245,6 +245,8 @@ def build_market_rows(probabilities: dict[str, float], odds: dict, sources: dict
                 "status": status,
                 "confidence": confidence(probability),
                 "bookmaker": bookmaker,
+                "api_provider_updated_at": odds.get('provider_updated_at'),
+                "api_queried_at": odds.get('queried_at'),
                 "source": source_label(source),
                 "source_key": source,
                 "reason": market_reason(key, source),
@@ -379,11 +381,12 @@ def build_model_audit(
     )
     return {
         "base_model_source": base_model_source or (base_sources[0] if base_sources else None),
+        "statistics_aggregation_version": "metric-samples-v1",
         'advanced_sample_min': {
             'FIRST_HALF_TOTALS': min(context.get('first_half_goals', {}).get(s, {}).get('samples', 0) for s in ['home','away']),
-            'CORNERS': min(context.get('attacking_quality', {}).get(s, {}).get('samples', 0) for s in ['home','away']),
-            'SHOTS': min(context.get('attacking_quality', {}).get(s, {}).get('samples', 0) for s in ['home','away']),
-            'CARDS': min(context.get('defensive_quality', {}).get(s, {}).get('samples', 0) for s in ['home','away']),
+            'CORNERS': min(context.get('attacking_quality', {}).get(s, {}).get('metric_samples', {}).get(k, 0) for s in ['home','away'] for k in ['corners_for','corners_against']),
+            'SHOTS': min(context.get('attacking_quality', {}).get(s, {}).get('metric_samples', {}).get(k, 0) for s in ['home','away'] for k in ['shots_total_for','shots_total_against','shots_on_goal_for','shots_on_goal_against']),
+            'CARDS': min(context.get('defensive_quality', {}).get(s, {}).get('metric_samples', {}).get('yellow_cards', 0) for s in ['home','away']),
         },
         "base_model_source_label": source_label(base_model_source or (base_sources[0] if base_sources else None)),
         "probability_sources": [

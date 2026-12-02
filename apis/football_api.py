@@ -4,6 +4,7 @@ import csv
 import hashlib
 import io
 import json
+import math
 import os
 import time as time_module
 import urllib.parse
@@ -33,6 +34,7 @@ class FootballAPI:
         self.cache_dir = Path(os.getenv("API_FOOTBALL_CACHE_DIR", "data/api_cache"))
         self.cache_hits = 0
         self.cache_misses = 0
+        self._final_history_cutoffs = {}
         self.football_data_fixtures_url = os.getenv(
             "FOOTBALL_DATA_FIXTURES_URL",
             "https://www.football-data.co.uk/fixtures.csv",
@@ -290,6 +292,8 @@ class FootballAPI:
             for bookmaker in item.get("bookmakers", []):
                 markets = self._markets_from_api_bookmaker(bookmaker)
                 if markets:
+                    markets['provider_updated_at'] = item.get('update')
+                    markets['queried_at'] = datetime.now(timezone.utc).isoformat()
                     return markets
         return None
 
@@ -601,6 +605,7 @@ class FootballAPI:
     def _recent_fixture_statistics(self, fixtures: list[dict[str, Any]]) -> list[dict[str, Any]]:
         samples: list[dict[str, Any]] = []
         for fixture in fixtures:
+            self.allow_final_history_cache(fixture)
             fixture_id = fixture.get("fixture", {}).get("id")
             if not fixture_id:
                 continue
@@ -704,7 +709,8 @@ class FootballAPI:
             "goals_for_avg": float(goals_for.get("average", {}).get("total") or 0),
             "goals_per_match": round(total_goals / total_played, 3) if total_played else None,
             "minute_distribution": goals_for.get("minute", {}),
-            "xg": stats.get("xg") or stats.get("expected_goals"),
+            "xg": recent.get("xg_for_avg"),
+            "metric_samples": recent.get("metric_samples", {}),
             "shots_total": recent.get("shots_total_for_avg"),
             "shots_on_target": recent.get("shots_on_goal_for_avg"),
             "big_chances": stats.get("big_chances"),
@@ -727,7 +733,8 @@ class FootballAPI:
             "minute_distribution": goals_against.get("minute", {}),
             "clean_sheets_total": clean_sheet.get("total"),
             "failed_to_score_total": failed_to_score.get("total"),
-            "xga": stats.get("xga") or stats.get("expected_goals_against"),
+            "xga": recent.get("xg_against_avg"),
+            "metric_samples": recent.get("metric_samples", {}),
             "shots_against": recent.get("shots_total_against_avg"),
             "big_chances_conceded": stats.get("big_chances_conceded"),
             "shots_on_target_against": recent.get("shots_on_goal_against_avg"),
@@ -856,16 +863,19 @@ class FootballAPI:
     def _aggregate_fixture_statistics(self, recent_stats: list[dict[str, Any]], team_id: int | str | None) -> dict[str, Any]:
         if not team_id:
             return {}
-        totals = {
-            "samples": 0,
-            "shots_total_for": 0.0,
-            "shots_total_against": 0.0,
-            "shots_on_goal_for": 0.0,
-            "shots_on_goal_against": 0.0,
-            "corners_for": 0.0,
-            "corners_against": 0.0,
-            "yellow_cards": 0.0,
+        # A missing statistic is not a zero. Each metric has its own denominator.
+        fields = {
+            "shots_total_for": ("total_shots", False),
+            "shots_total_against": ("total_shots", True),
+            "shots_on_goal_for": ("shots_on_goal", False),
+            "shots_on_goal_against": ("shots_on_goal", True),
+            "corners_for": ("corner_kicks", False), "corners_against": ("corner_kicks", True),
+            "yellow_cards": ("yellow_cards", False), "red_cards": ("red_cards", False),
+            "fouls": ("fouls", False), "xg_for": ("expected_goals", False),
+            "xg_against": ("expected_goals", True),
         }
+        values = {key: [] for key in fields}
+        samples = 0
         grouped: dict[Any, dict[int | str, dict[str, Any]]] = {}
         for row in recent_stats:
             fixture_id = row.get("_fixture_id")
@@ -882,30 +892,17 @@ class FootballAPI:
             opponent = next((item for other_team_id, item in teams.items() if other_team_id != team_id), None)
             if not opponent:
                 continue
-            totals["samples"] += 1
+            samples += 1
             current_map = self._statistics_map(current.get("statistics", []))
             opponent_map = self._statistics_map(opponent.get("statistics", []))
-            totals["shots_total_for"] += current_map.get("total_shots", 0.0)
-            totals["shots_total_against"] += opponent_map.get("total_shots", 0.0)
-            totals["shots_on_goal_for"] += current_map.get("shots_on_goal", 0.0)
-            totals["shots_on_goal_against"] += opponent_map.get("shots_on_goal", 0.0)
-            totals["corners_for"] += current_map.get("corner_kicks", 0.0)
-            totals["corners_against"] += opponent_map.get("corner_kicks", 0.0)
-            totals["yellow_cards"] += current_map.get("yellow_cards", 0.0)
-
-        samples = totals["samples"] or 0
-        if not samples:
-            return {}
-        return {
-            "samples": samples,
-            "shots_total_for_avg": round(totals["shots_total_for"] / samples, 3),
-            "shots_total_against_avg": round(totals["shots_total_against"] / samples, 3),
-            "shots_on_goal_for_avg": round(totals["shots_on_goal_for"] / samples, 3),
-            "shots_on_goal_against_avg": round(totals["shots_on_goal_against"] / samples, 3),
-            "corners_for_avg": round(totals["corners_for"] / samples, 3),
-            "corners_against_avg": round(totals["corners_against"] / samples, 3),
-            "yellow_cards_avg": round(totals["yellow_cards"] / samples, 3),
-        }
+            for key, (stat, against) in fields.items():
+                value = (opponent_map if against else current_map).get(stat)
+                if value is not None and math.isfinite(value) and value >= 0:
+                    values[key].append(value)
+        return {"samples": samples, "aggregation_version": "metric-samples-v1",
+                "metric_samples": {key: len(items) for key, items in values.items()},
+                **{key + "_avg": round(sum(items) / len(items), 3) if items else None
+                   for key, items in values.items()}}
 
     def _statistics_map(self, statistics: list[dict[str, Any]]) -> dict[str, float]:
         mapping = {}
@@ -945,6 +942,12 @@ class FootballAPI:
         if cached_payload is not None:
             return cached_payload
         self.cache_misses += 1
+        if os.getenv('APUESTAS_MANUAL_REQUEST_LIMIT'):
+            from services.manual_api_budget import reserve as reserve_manual
+            reserve_manual()
+        if os.getenv('APUESTAS_AUTOMATIC_BUDGET') == '1':
+            from services.automatic_api_budget import reserve
+            reserve()
         if self.request_delay_seconds > 0:
             time_module.sleep(self.request_delay_seconds)
         request = urllib.request.Request(url, headers={"x-apisports-key": self.api_key})
@@ -965,17 +968,39 @@ class FootballAPI:
         except (OSError, json.JSONDecodeError):
             return None
         fetched_at = self._parse_iso_datetime(str(envelope.get("fetched_at", "")))
-        if not fetched_at:
+        if not fetched_at or fetched_at.tzinfo is None:
             return None
         age_seconds = (datetime.now(timezone.utc) - fetched_at.astimezone(timezone.utc)).total_seconds()
-        if age_seconds > self._cache_ttl_seconds(endpoint):
+        if age_seconds < 0:
             return None
+        fixture_id=(urllib.parse.parse_qs(query).get('fixture') or [None])[0]
+        final_cutoff=self._final_history_cutoffs.get(str(fixture_id))
+        if final_cutoff and endpoint in {'fixtures/statistics','fixtures/players'} and fetched_at < final_cutoff:
+            return None
+        if age_seconds > self._cache_ttl_seconds(endpoint):
+            fixture_id=(urllib.parse.parse_qs(query).get('fixture') or [None])[0]
+            cutoff=self._final_history_cutoffs.get(str(fixture_id))
+            final_history=(endpoint in {'fixtures/statistics','fixtures/players'} and cutoff is not None
+                           and fetched_at>=cutoff and age_seconds<=365*86400
+                           and bool(envelope.get('payload',{}).get('response'))
+                           and not envelope.get('payload',{}).get('errors'))
+            if not final_history:
+                return None
         payload = envelope.get("payload")
         if not isinstance(payload, dict):
             return None
         self.cache_hits += 1
         self._response_cache[cache_key] = payload
         return payload
+
+    def allow_final_history_cache(self, fixture):
+        """Only old, finished game facts; never fixtures, team form or odds."""
+        info=fixture.get('fixture',{})
+        kickoff=self._parse_iso_datetime(info.get('date',''))
+        if info.get('status',{}).get('short') in {'FT','AET','PEN'} and kickoff and kickoff.tzinfo:
+            cutoff=kickoff+timedelta(hours=3)
+            if cutoff<=datetime.now(timezone.utc):
+                self._final_history_cutoffs[str(info.get('id'))]=cutoff
 
     def _write_disk_cache(self, endpoint: str, query: str, cache_key: str, payload: dict[str, Any]) -> None:
         if not self.cache_enabled:
