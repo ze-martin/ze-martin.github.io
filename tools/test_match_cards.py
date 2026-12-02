@@ -32,6 +32,10 @@ class MatchCardsTests(unittest.TestCase):
         self.assertEqual(history_before([game()],'2026-11-03T00:00:00Z',999),[])
         self.assertEqual(history_before([game()],'2026-11-03T00:00:00Z',10,'away'),[])
 
+    def test_terminal_today_does_not_prove_finished_at_old_cut(self):
+        self.assertEqual(history_before([game()],'2026-11-01T13:00:00Z',10),[])
+        self.assertEqual(len(history_before([game()],'2026-11-01T15:00:00Z',10)),1)
+
     def test_missing_zero_and_own_denominator(self):
         p=profile([game(1),game(2)],{'1':stats(1,{'Total Shots':0,'expected_goals':'0.0'}),
                                    '2':stats(2,{'Shots on Goal':3})},10)

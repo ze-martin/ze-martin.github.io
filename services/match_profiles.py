@@ -1,5 +1,5 @@
 """Descriptive match cards. Never selects picks or writes protocol snapshots."""
-from datetime import datetime, timezone
+from datetime import datetime, timedelta
 import math
 
 METRICS = {
@@ -42,7 +42,9 @@ def history_before(fixtures, cutoff, team_id=None, venue=None):
     for row in fixtures:
         info = row.get('fixture', {})
         at = instant(info.get('date'))
-        if not at or at >= cut or info.get('status', {}).get('short') not in {'FT', 'AET', 'PEN'}:
+        # A terminal status queried today does not prove the game was finished at
+        # an earlier analysis cut. Use a conservative 3h completion margin.
+        if not at or at + timedelta(hours=3) > cut or info.get('status', {}).get('short') not in {'FT', 'AET', 'PEN'}:
             continue
         sides = row.get('teams', {})
         if team_id is not None and str(team_id) not in {str(sides.get(s, {}).get('id')) for s in ('home', 'away')}:
