@@ -167,6 +167,7 @@ def build(sources, enrich=False, refresh_status=False):
         old=records.get(mid,{})
         audit=m.get('model_audit',{})
         record = {'id':mid,'match':m['match'],'day':m['date_lima'],'kickoff':m['kickoff_lima'],
+            'context_notice':m.get('manual_context_notice'),
             'league':m.get('league_api_name') or m['league'],'country':m.get('league_country'),
             'cut':data.get('manual_review_completed_at') or data['generated_at'], 'model_version':data.get('model_version'),
             'source_hash':digest, 'model_audit':audit,'markets':odds_projection(data,m),'players':player_projection(m),
