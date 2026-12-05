@@ -146,7 +146,7 @@ def build(sources, enrich=False, refresh_status=False):
         for data,m,_ in pending:
             f = fixtures.get(str(m['match_id']))
             if not f: continue
-            cutoff = min(filter(None,[instant(data.get('manual_review_completed_at') or data['generated_at']),instant(m['kickoff_lima'])])).isoformat()
+            cutoff = min(filter(None,[instant(m.get('manual_review_completed_at') or data.get('manual_review_completed_at') or data['generated_at']),instant(m['kickoff_lima'])])).isoformat()
             leaguegames = leaguehist.get((f['league']['id'],f['league']['season']),[])
             for side in ('home','away'):
                 tid=f['teams'][side]['id']
@@ -169,7 +169,7 @@ def build(sources, enrich=False, refresh_status=False):
         record = {'id':mid,'match':m['match'],'day':m['date_lima'],'kickoff':m['kickoff_lima'],
             'context_notice':m.get('manual_context_notice'),
             'league':m.get('league_api_name') or m['league'],'country':m.get('league_country'),
-            'cut':data.get('manual_review_completed_at') or data['generated_at'], 'model_version':data.get('model_version'),
+            'cut':m.get('manual_review_completed_at') or data.get('manual_review_completed_at') or data['generated_at'], 'model_version':data.get('model_version'),
             'source_hash':digest, 'model_audit':audit,'markets':odds_projection(data,m),'players':player_projection(m),
             'context':{k:m.get('context_assessment',{}).get(k) for k in ['state','reasons','warnings','news_findings']},
             'news_sources':[u for u in m.get('context_assessment',{}).get('news_sources',[]) if isinstance(u,str) and u.startswith('https://')],
