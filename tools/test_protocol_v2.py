@@ -2,6 +2,7 @@ import json
 import sqlite3
 import sys
 import tempfile
+from datetime import datetime,timezone,timedelta
 import unittest
 from pathlib import Path
 from unittest.mock import patch
@@ -20,11 +21,14 @@ from tools.generate_protocol_probabilities import build_market_rows
 def sample_data(ev=.1, sample=12, odds=1.5):
     market={'key':'TOTALS:OVER_1_5','market':'TOTALS OVER.1.5','probability':.8,'odds_api':odds,
             'ev_api':ev,'recommendation_score':100,'market_priority':10,'bookmaker_api':'Test'}
-    return {'generated_at':'2090-01-01T00:00:00+00:00','model_version':'test-v2','results':[
-        {'match_id':'1','match':'A vs B','kickoff_lima':'2100-01-01T12:00:00-05:00',
+    data={'generated_at':'2090-01-01T00:00:00+00:00','model_version':'test-v2','results':[
+        {'match_id':'1','match':'A vs B','kickoff_lima':(datetime.now(timezone.utc)+timedelta(minutes=45)).isoformat(),
          'date_lima':'2100-01-01','time_lima':'12:00','league':'Test','pre_match_eligible':True,
          'recommended_pick':market.copy(),'all_markets':[market],
          'model_audit':{'team_inputs':{side:{'matches':sample} for side in ['home','away']}}}]}
+    from tools.test_squad_context import valid_context
+    data['results'][0]['squad_context']=valid_context(data['results'][0])
+    return data
 
 
 class SelectionTests(unittest.TestCase):
