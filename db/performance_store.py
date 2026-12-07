@@ -44,6 +44,15 @@ class PerformanceStore:
             CREATE TABLE IF NOT EXISTS actual_bet (
               id TEXT PRIMARY KEY, pick_id TEXT NOT NULL, bookmaker TEXT NOT NULL, odds REAL NOT NULL,
               stake REAL NOT NULL, placed_at TEXT NOT NULL);
+            CREATE TABLE IF NOT EXISTS unit_recommendation_snapshot (
+              snapshot_id TEXT NOT NULL, fixture_id TEXT NOT NULL, market_key TEXT,
+              role TEXT NOT NULL, units REAL NOT NULL, active_units REAL NOT NULL,
+              policy_version TEXT NOT NULL, recorded_at TEXT NOT NULL, payload TEXT NOT NULL,
+              PRIMARY KEY(snapshot_id,fixture_id));
+            CREATE TRIGGER IF NOT EXISTS immutable_units_update BEFORE UPDATE ON unit_recommendation_snapshot
+              BEGIN SELECT RAISE(ABORT,'Unit recommendations are immutable'); END;
+            CREATE TRIGGER IF NOT EXISTS immutable_units_delete BEFORE DELETE ON unit_recommendation_snapshot
+              BEGIN SELECT RAISE(ABORT,'Unit recommendations are immutable'); END;
             CREATE TRIGGER IF NOT EXISTS immutable_snapshot_update BEFORE UPDATE ON prediction_snapshot
               BEGIN SELECT RAISE(ABORT,'Snapshots are immutable'); END;
             CREATE TRIGGER IF NOT EXISTS immutable_snapshot_delete BEFORE DELETE ON prediction_snapshot
@@ -67,6 +76,11 @@ class PerformanceStore:
                       (sid, str(report_date), generated, now, version, origin, raw))
             snapshot = c.execute('SELECT origin,captured_at FROM prediction_snapshot WHERE id=?',(sid,)).fetchone()
             for match in data.get('results', []):
+                plan=match.get('unit_recommendation')
+                if plan:
+                    c.execute('INSERT OR IGNORE INTO unit_recommendation_snapshot VALUES (?,?,?,?,?,?,?,?,?)',
+                              (sid,str(match['match_id']),plan.get('market_key'),plan['role'],plan['units'],
+                               plan['active_units'],plan['policy_version'],plan['recorded_at'],json.dumps(plan,ensure_ascii=False)))
                 if snapshot['origin']=='pipeline' and match.get('kickoff_lima') and datetime.fromisoformat(match['kickoff_lima'])<=datetime.fromisoformat(snapshot['captured_at']):
                     continue
                 entries = [('principal', match.get('recommended_pick'))]

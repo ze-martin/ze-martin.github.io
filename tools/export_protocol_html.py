@@ -3,7 +3,6 @@ from __future__ import annotations
 import argparse
 import csv
 import html
-import hashlib
 import json
 import sys
 from datetime import datetime
@@ -72,7 +71,12 @@ def clean(value: str | None) -> str:
 
 
 def pct(value: Any) -> str:
-    return "" if value is None else f"{float(value) * 100:.1f}%"
+    if value is None:
+        return ""
+    number=float(value)
+    if number>=.99995:
+        return '>99.99% (modelo, no certeza)'
+    return f"{number * 100:.2f}%" if number>=.9995 else f"{number * 100:.1f}%"
 
 
 def dec(value: Any) -> str:
@@ -187,9 +191,20 @@ def build_rows(data: dict) -> tuple[list[dict], list[dict], dict[str, list[dict]
 
     for result in data["results"]:
         audit_fields = result_audit(result)
+        from analysis.units import display_units
+        unit_plan=result.get('unit_recommendation') or {}
         rec = result.get("recommended_pick") or {}
+        preliminary = not rec and bool(result.get('model_preview_pick'))
+        if preliminary: rec=result['model_preview_pick']
+        reference = result.get('published_pick_reference') or {}
+        historical = not rec and bool(reference.get('pick'))
+        if historical:
+            rec = dict(reference['pick'])
+            # A published reference is never a current offer or actionable EV.
+            for key in ('odds','odds_api','ev','ev_api','odds_betano','ev_betano'):
+                rec[key] = None
         markets = result.get("all_markets", [])
-        if not rec and not data.get('selection_policy'):
+        if not rec and not data.get('selection_policy') and not result.get('context_assessment'):
             betano_candidates = [
                 market
                 for market in markets
@@ -215,7 +230,9 @@ def build_rows(data: dict) -> tuple[list[dict], list[dict], dict[str, list[dict]
             {
                 "hora": result.get("time_lima", ""),
                 "partido": result.get("match", ""),
-                "pick": clean(rec.get("market")) if rec else 'Sin apuesta',
+                "unidades": display_units(result),
+                "pick": ('Publicado anteriormente · ' if historical else 'Modelo preliminar · ' if preliminary else '')+clean(rec.get("market")) if rec else result.get('selection_status') or 'Sin apuesta',
+                "contexto": '; '.join((result.get('context_assessment') or {}).get('reasons',[])+(result.get('context_assessment') or {}).get('warnings',[])+(result.get('context_assessment') or {}).get('news_findings',[])+([reference.get('notice','Referencia histórica, no recomendación nueva')] if historical else [])) or (result.get('context_assessment') or {}).get('state','No verificado'),
                 "prob": pct(rec.get("probability")),
                 "cuota_justa": money(rec.get("fair_odds")),
                 "cuota_api": money(numeric(rec, "odds_api", "odds")),
@@ -223,7 +240,7 @@ def build_rows(data: dict) -> tuple[list[dict], list[dict], dict[str, list[dict]
                 "cuota_betano": money(rec.get("odds_betano")),
                 "ev_betano": money(rec.get("ev_betano")),
                 "score": money(rec.get("combined_recommendation_score") or rec.get("recommendation_score")),
-                "perfil": rec.get("recommendation_tier") or 'Sin apuesta',
+                "perfil": 'Histórico · pick original' if historical else 'Preliminar · no validado por contexto' if preliminary else rec.get("recommendation_tier") or 'Sin apuesta',
                 "cobertura_betano": result.get("betano_coverage_status") or "",
                 "mercados": len(markets),
                 "con_api": len(with_api_odds),
@@ -245,10 +262,6 @@ def build_rows(data: dict) -> tuple[list[dict], list[dict], dict[str, list[dict]
         )
 
         for market in markets:
-            from services.quote_review import observed_quote
-            from services.report_table_view import probability_view
-            observed_api = observed_quote(market, 'API')
-            probability_label,probability_reason=probability_view(result,market)
             api_odds = numeric(market, "odds_api", "odds")
             api_ev = numeric(market, "ev_api", "ev")
             rows.append(
@@ -256,21 +269,27 @@ def build_rows(data: dict) -> tuple[list[dict], list[dict], dict[str, list[dict]
                     "fecha": result.get("date_lima", ""),
                     "hora": result.get("time_lima", ""),
                     "partido": result.get("match", ""),
-                    "bookmaker_api": observed_api['bookmaker'] or result.get("bookmaker") or "",
-                    "api_precio_observado_historico": observed_api['odds'],
-                    "api_consulta_original_historica": observed_api['captured_at'],
-                    "api_update_original_historico": observed_api['provider_updated_at'],
-                    "naturaleza_reporte": "Foto histórica al corte; cuota_api y cuota_betano son precios validados al corte, no cotizaciones actuales",
-                    "hora_corte_original": data.get('generated_at'),
-                    "estado_estimacion": probability_label,
-                    "respaldo_estimacion": probability_reason,
+                    "bookmaker_api": (market.get("bookmaker_api") or market.get("bookmaker") or result.get("bookmaker") or "") if api_odds is not None else "",
+                    "competicion": result.get('league_api_name') or result.get('league') or '',
+                    "pais": result.get('league_country') or '',
                     "bookmaker_betano": market.get("bookmaker_betano") or ("Betano" if market.get("odds_betano") is not None else ""),
                     "pick": clean(market.get("market")),
                     "market_original": market.get("market") or "",
                     "key": market.get("key") or "",
                     "rol_seleccion": market.get('selection_role') or 'Solo análisis',
+                    "rol_modelo_preliminar": market.get('model_preview_role') or '',
+                    "u_recomendadas": unit_plan.get('units','') if unit_plan.get('market_key')==market.get('key') else '',
+                    "u_activas": unit_plan.get('active_units','') if unit_plan.get('market_key')==market.get('key') else '',
+                    "u_estado": unit_plan.get('status','') if unit_plan.get('market_key')==market.get('key') else '',
+                    "u_politica": unit_plan.get('policy_version','') if unit_plan.get('market_key')==market.get('key') else '',
+                    "u_registradas_utc": unit_plan.get('recorded_at','') if unit_plan.get('market_key')==market.get('key') else '',
                     "motivo_seleccion": '; '.join(market.get('selection_reasons') or []),
                     "calibracion": market.get('calibration_status') or 'No validada',
+                    "contexto_plantilla": (result.get('context_assessment') or {}).get('state','No verificado'),
+                    "revision_plantilla_utc": (result.get('squad_context') or {}).get('queried_at',''),
+                    "motivos_contexto": '; '.join((result.get('context_assessment') or {}).get('reasons',[])),
+                    "noticias_plantilla": '; '.join((result.get('context_assessment') or {}).get('news_findings',[])),
+                    "fuentes_noticias_plantilla": '; '.join((result.get('context_assessment') or {}).get('news_sources',[])),
                     'casa_sugerida': market.get('selection_bookmaker') or '',
                     'cuota_sugerida': market.get('selection_odds') or '',
                     "probabilidad": pct(market.get("probability")),
@@ -299,14 +318,6 @@ def build_rows(data: dict) -> tuple[list[dict], list[dict], dict[str, list[dict]
                     "razon": market.get("reason") or "",
                     "riesgo": market.get("risk") or "",
                     "betano_url": market.get("betano_source_url") or result.get("betano_source_url") or "",
-                    'betano_procedencia':market.get('betano_provenance') or market.get('betano_source_method') or '',
-                    'betano_captura':market.get('betano_captured_at') or '',
-                    'api_captura':market.get('api_captured_at') or '',
-                    'api_actualizacion_proveedor':market.get('api_updated_at') or '',
-                    'api_cuota_observada_no_vigente':(market.get('api_quote_observation') or {}).get('odds') if (market.get('api_quote_observation') or {}).get('validation_error') else '',
-                    'api_motivo_descarte':(market.get('api_quote_observation') or {}).get('validation_error') or '',
-                    'validacion_cuotas':json.dumps(market.get('quote_validation_errors',{}),ensure_ascii=False),
-                    'betano_etiqueta':market.get('betano_selection_label') or '',
                     **audit_fields,
                 }
             )
@@ -330,21 +341,23 @@ def write_csv(rows: list[dict], path: Path) -> None:
         "fecha",
         "hora",
         "partido",
+        "competicion",
+        "pais",
         "bookmaker_api",
-        "api_precio_observado_historico",
-        "api_consulta_original_historica",
-        "api_update_original_historico",
-        "naturaleza_reporte",
-        "hora_corte_original",
-        "estado_estimacion",
-        "respaldo_estimacion",
         "bookmaker_betano",
         "pick",
         "market_original",
         "key",
         "rol_seleccion",
+        "rol_modelo_preliminar",
+        "u_recomendadas", "u_activas", "u_estado", "u_politica", "u_registradas_utc",
         "motivo_seleccion",
         "calibracion",
+        "contexto_plantilla",
+        "revision_plantilla_utc",
+        "motivos_contexto",
+        "noticias_plantilla",
+        "fuentes_noticias_plantilla",
         'casa_sugerida',
         'cuota_sugerida',
         "probabilidad",
@@ -373,14 +386,6 @@ def write_csv(rows: list[dict], path: Path) -> None:
         "razon",
         "riesgo",
         "betano_url",
-        'betano_procedencia',
-        'betano_captura',
-        'api_captura',
-        'api_actualizacion_proveedor',
-        'api_cuota_observada_no_vigente',
-        'api_motivo_descarte',
-        'validacion_cuotas',
-        'betano_etiqueta',
         "modelo_base",
         "fuente_local",
         "partidos_local",
@@ -433,10 +438,10 @@ def as_number(value: Any, default: float = -999.0) -> float:
         return default
 
 
-def build_combo_rows(rows: list[dict],max_alternatives=2) -> list[dict]:
+def build_combo_rows(rows: list[dict]) -> list[dict]:
     grouped: dict[str, list[dict]] = {}
     for row in rows:
-        if row.get('rol_seleccion') != 'Alternativa':
+        if row.get('rol_seleccion') != 'Alternativa' and row.get('rol_modelo_preliminar') != 'Alternativa preliminar':
             continue
         if not row.get("cuota_api") and not row.get("cuota_betano"):
             continue
@@ -462,14 +467,14 @@ def build_combo_rows(rows: list[dict],max_alternatives=2) -> list[dict]:
         for row in ranked:
             if compatible_keys([r['key'] for r in selected]+[row['key']]):
                 selected.append(row)
-            if len(selected) == max_alternatives:
+            if len(selected) == 2:
                 break
         for idx, row in enumerate(selected, 1):
             combo.append(
                 {
                     "partido": match,
                     "n": idx,
-                    "pick": row.get("pick", ""),
+                    "pick": ('Preliminar · ' if row.get('rol_modelo_preliminar')=='Alternativa preliminar' and row.get('rol_seleccion')!='Alternativa' else '')+row.get("pick", ""),
                     "perfil": row.get("perfil_pick", ""),
                     "probabilidad": row.get("probabilidad", ""),
                     "cuota_justa": row.get("cuota_justa", ""),
@@ -485,29 +490,20 @@ def build_combo_rows(rows: list[dict],max_alternatives=2) -> list[dict]:
     return combo
 
 
-def write_html(rows: list[dict], summary: list[dict], data: dict, src: Path, title: str, path: Path, *, metric_evidence=None) -> None:
-    from services.report_template import render_report
-    render_report(data,path,title,metric_evidence=metric_evidence)
+def context_disclosure(value, match=''):
+    notes=[s.strip() for s in str(value or '').split(';') if s.strip()]
+    if not notes: return '<span class="small">Sin notas</span>'
+    label=html.escape('Ver contexto de '+str(match),quote=True)
+    return '<details class="context-details"><summary aria-label="'+label+'">Ver contexto ('+str(len(notes))+')</summary><ul>'+''.join('<li>'+html.escape(s)+'</li>' for s in notes)+'</ul></details>'
 
 
-def write_html_legacy(rows: list[dict], summary: list[dict], data: dict, src: Path, title: str, path: Path) -> None:
-    from services.report_quality_view import compact_quality_views
-    quality_views=compact_quality_views(data)
-    assisted=data.get('betano_assisted_integration')
-    betano_note='Betano: captura de Chrome asistido, con hora y URL propias; scraper autónomo no verificado por HTTP 403.' if assisted else 'Betano: cuotas capturadas en betano.pe; revisar hora y vigencia.'
-    assisted_html=''
-    if assisted:
-        trace=[{key:r.get(key) for key in ['partido','key','cuota_betano','ev_betano','betano_procedencia','betano_captura','betano_etiqueta','betano_url']} for r in rows if r.get('betano_captura')]
-        excluded=assisted.get('excluded',[])
-        assisted_html='<section class="card"><h2>Chrome asistido · nueva versión local</h2><p>Autónomo: Betano no verificado (HTTP 403). Promociones y capturas vencidas excluidas de picks y EV.</p><h3>Cuotas integradas y trazabilidad</h3><pre style="white-space:pre-wrap">'+html.escape(json.dumps(trace,ensure_ascii=False,indent=2))+'</pre><details><summary>Promociones y mercados no integrados</summary><pre style="white-space:pre-wrap">'+html.escape(json.dumps(excluded,ensure_ascii=False,indent=2))+'</pre></details></section>'
-    if assisted_html:
-        assisted_html='<details class="card"><summary>Auditoría de Chrome: trazabilidad y JSON</summary>'+assisted_html+'</details>'
+def write_html(rows: list[dict], summary: list[dict], data: dict, src: Path, title: str, path: Path) -> None:
     player_rows = []
     for match in data.get('results', []):
         for player in (match.get('player_analysis') or {}).get('options', []):
             quotes = '; '.join(f"{q['bookmaker']}: {q['odds']:.2f}" for q in player.get('api_quotes', [])) or 'Sin cuota equivalente'
             values = [match['match'],player['player'],player['market'],player['appearances'],player['minutes'],
-                      player['last3'],player['per90'],f"60 min: {player['p_if_60_minutes']:.1%} / 90 min: {player['p_if_90_minutes']:.1%}",
+                      player['last3'],player['per90'],f"60 min: {pct(player['p_if_60_minutes'])} / 90 min: {pct(player['p_if_90_minutes'])}",
                       quotes,'Sí' if player['starter_confirmed'] is True else 'No' if player['starter_confirmed'] is False else 'No confirmada',
                       'Suficiente para observar' if player['sample_sufficient'] else 'Muestra pequeña',player['status']]
             player_rows.append('<tr>'+''.join('<td>'+html.escape(str(v))+'</td>' for v in values)+'</tr>')
@@ -527,6 +523,8 @@ def write_html_legacy(rows: list[dict], summary: list[dict], data: dict, src: Pa
         "hora",
         "partido",
         "pick",
+        "contexto",
+        "unidades",
         "prob",
         "cuota_justa",
         "cuota_api",
@@ -543,10 +541,25 @@ def write_html_legacy(rows: list[dict], summary: list[dict], data: dict, src: Pa
         "ev_betano_pos",
     ]
     summary_rows = "\n".join(
-        "<tr>" + "".join(f"<td>{html.escape(str(item[key]))}</td>" for key in summary_keys) + "</tr>"
+        "<tr>" + "".join('<td class="context-cell">'+context_disclosure(item[key],item['partido'])+'</td>' if key=='contexto' else
+            '<td title="'+html.escape(str(item[key]),quote=True)+'">Preliminar</td>' if key=='perfil' and str(item[key]).startswith('Preliminar') else
+            f"<td>{html.escape(str(item[key]))}</td>" for key in summary_keys) + "</tr>"
         for item in summary
     )
-    combo = build_combo_rows(rows,max_alternatives=3 if data.get('automatic_min_probability') is not None else 2)
+    context_rows=[]
+    for match in data.get('results',[]):
+        assessment=match.get('context_assessment') or {}
+        context=match.get('squad_context') or {}
+        details=[]
+        for side in ['home','away']:
+            team=(context.get('sides') or {}).get(side) or {}
+            details.append(('Local' if side=='home' else 'Visitante')+': '+('once confirmado' if team.get('confirmed') else 'sin once confirmado')+'; cambios frente a habituales: '+str(team.get('changes','No disponible')))
+        news=context.get('news') or {}
+        reasons='; '.join(assessment.get('reasons',[])+assessment.get('warnings',[])+[s.get('finding','')+' Fuente: '+s.get('url','') for s in news.get('sources',[])])
+        values=[match.get('match',''),assessment.get('state','No verificado'),context.get('queried_at','No consultado'),*details,reasons,context.get('model_note','Sin ajuste de plantilla validado')]
+        context_rows.append('<tr>'+''.join('<td>'+html.escape(str(v))+'</td>' for v in values)+'</tr>')
+    context_html='<section class="card panel" data-view="auditoria" hidden><h2>Alineaciones, bajas y rotaciones</h2><p>Sin once confirmado o con rotación importante no se elige principal ni alternativas. Cuatro cambios es una guarda provisional, no una reducción porcentual calibrada. Noticias no verificadas no significa que no existan novedades.</p><div class="tablewrap"><table><thead><tr><th>Partido</th><th>Contexto</th><th>Consulta UTC original</th><th>Local</th><th>Visitante</th><th>Motivos y avisos</th><th>Modelo</th></tr></thead><tbody>'+''.join(context_rows)+'</tbody></table></div></section>'
+    combo = build_combo_rows(rows)
     combo_rows = "\n".join(
         "<tr>"
         + "".join(
@@ -652,8 +665,8 @@ def write_html_legacy(rows: list[dict], summary: list[dict], data: dict, src: Pa
 <style>
 :root{{--bg:#0b1020;--panel:#121a2c;--line:#26344f;--text:#e9eefb;--muted:#9fb0d0}}
 body{{margin:0;font-family:Inter,Segoe UI,system-ui,Arial,sans-serif;background:var(--bg);color:var(--text)}}
-header{{padding:24px 28px;border-bottom:1px solid var(--line);background:linear-gradient(135deg,#101a34,#0b1020);position:sticky;top:0;z-index:4}}
-.tabs{{display:flex;gap:8px;flex-wrap:wrap;margin:16px 0}}.tabs button{{padding:10px 14px;cursor:pointer;border-radius:8px;background:#203253;color:white;border:1px solid #58a6ff}}.panel[hidden]{{display:none}}.guide{{line-height:1.7;font-size:14px}}
+header{{padding:24px 28px;border-bottom:1px solid var(--line);background:linear-gradient(135deg,#101a34,#0b1020);position:static}}
+.tabs{{display:flex;gap:8px;flex-wrap:nowrap;overflow-x:auto;margin:16px 0;position:sticky;top:0;z-index:4;background:#0b1020;padding:10px 0}}.tabs button{{width:auto;flex:0 0 auto;padding:10px 14px;cursor:pointer;border-radius:8px;background:#203253;color:white;border:1px solid #58a6ff}}.panel[hidden]{{display:none}}.guide{{line-height:1.7;font-size:14px}}
 h1{{margin:0 0 8px;font-size:24px}}h2{{margin-top:0}}.meta,.small{{color:var(--muted);font-size:12px}}
 main{{padding:22px 28px 50px}}.card{{background:var(--panel);border:1px solid var(--line);border-radius:14px;padding:16px;margin-bottom:18px;box-shadow:0 10px 30px rgba(0,0,0,.18)}}
 .controls{{display:grid;grid-template-columns:2fr 1.3fr 1fr 1fr;gap:10px;align-items:end}}label{{display:block;color:var(--muted);font-size:12px;margin-bottom:5px}}
@@ -665,45 +678,45 @@ th{{position:sticky;top:0;background:#18233a;z-index:2;color:#cfe0ff;cursor:poin
 .badge{{display:inline-block;padding:2px 7px;border-radius:999px;font-size:12px;background:#203253;color:#cfe0ff}}.kpis{{display:grid;grid-template-columns:repeat(4,1fr);gap:10px;margin-top:12px}}
 .kpi{{background:#0e1628;border:1px solid var(--line);border-radius:12px;padding:12px}}.kpi b{{display:block;font-size:22px}}
 .audit-fixtures ol{{margin:0;padding-left:18px}}.audit-fixtures li{{margin-bottom:4px;min-width:520px}}
+#summary td{{padding-top:6px;padding-bottom:6px}}.context-cell{{min-width:140px;max-width:280px}}.context-details summary{{cursor:pointer;color:#8fc4ff;white-space:nowrap;padding:2px 0}}.context-details summary:focus-visible{{outline:2px solid #8fc4ff;outline-offset:3px}}.context-details ul{{margin:8px 0 2px;padding-left:18px;min-width:180px;max-width:280px;line-height:1.5;white-space:normal;overflow-wrap:anywhere}}.context-details li{{margin-bottom:5px}}
 @media(max-width:900px){{.controls,.kpis{{grid-template-columns:1fr}}main,header{{padding-left:14px;padding-right:14px}}}}
 </style>
 </head>
 <body>
-{quality_views}
 <header>
   <h1>{html.escape(title)}</h1>
-  <div class="meta">Generado: {html.escape(datetime.now().strftime("%Y-%m-%d %H:%M"))} · Modelo: {html.escape(data.get('model_version','legacy-exact-v1'))} · Selección v2 · {len(summary)} partidos · {len(rows)} mercados</div>
+  <div class="meta">Generado: {html.escape(datetime.now().strftime("%Y-%m-%d %H:%M"))} · Modelo: {html.escape(data.get('model_version','legacy-exact-v1'))} · Política {html.escape(data.get('selection_policy','histórica'))} · {len(summary)} partidos · {len(rows)} mercados</div>
 </header>
 <main>
   <section class="card guide"><a href="../dashboard.html">Dashboard y resultados históricos</a> · <a href="{html.escape(path.stem)}_jugadores.csv">CSV jugadores</a><br>
   <b>¿Qué cuenta como acierto?</b> Un pick principal por partido y versión del modelo. No se cuentan todos los mercados ni tus apuestas reales.
   <br>★ Principal = candidato provisional con muestra y EV mínimos. Alternativas = opciones para elegir, no para sumar automáticamente.
   Solo análisis = no reúne las condiciones. Sin apuesta = no existe candidato elegible. Ningún pick es seguro; las probabilidades no están calibradas todavía.
-  <br>La política v2 de selección no convierte las probabilidades históricas en un modelo nuevo ni modifica sus resultados ya congelados.</section>
+  <br>Se muestra el principal y hasta dos alternativas preliminares del modelo aunque falten alineaciones, con advertencias de contexto. No son selecciones habilitadas para Telegram ni principales validados. Las probabilidades no incorporan un ajuste cuantitativo validado por plantilla. Las cuotas corresponden al corte original, no a una actualización en vivo.</section>
   <nav class="tabs" aria-label="Vistas del protocolo">
     <button onclick="viewPanel('principales')">★ Principales</button><button onclick="viewPanel('alternativas')">Alternativas</button>
     <button onclick="viewPanel('mercados')">Todos los mercados</button><button onclick="viewPanel('jugadores')">Jugadores · observación</button><button onclick="viewPanel('auditoria')">Auditoría</button>
   </nav>
   {fixture_notes}
-  {assisted_html}
+  {context_html}
   <section class="card panel" data-view="principales">
-    <h2>Histórico: principal por partido al corte · o Sin apuesta</h2>
+    <h2>Pick principal por partido · o Sin apuesta</h2>
+    <p class="small">U recomendadas · plan: tamaño fijo provisional de 0,25u, no calibrado ni optimizado por probabilidad/EV. Un preliminar muestra 0,25u condicionadas y 0u activas hasta validar contexto y cuota. Sin apuesta: 0u. Histórico sin registro: No registrado. 1u no tiene un valor monetario acordado; no son importes reales apostados. Los planes son del corte original, no instrucciones en vivo.</p>
     <div class="kpis">
       <div class="kpi"><span class="small">Partidos</span><b>{len(summary)}</b></div>
       <div class="kpi"><span class="small">Mercados</span><b>{len(rows)}</b></div>
       <div class="kpi"><span class="small">Con cuota API-Football</span><b>{sum(1 for row in rows if row["cuota_api"])}</b></div>
       <div class="kpi"><span class="small">Con cuota Betano</span><b>{sum(1 for row in rows if row["cuota_betano"])}</b></div>
     </div>
-    <p class="small"><span class="badge">Nota</span> API-Football puede devolver distintos bookmakers; la columna <b>Book API-Football</b> muestra la casa real disponible para cada mercado. <b>Cuota justa</b> es 1/probabilidad del modelo. {betano_note}</p>
+    <p class="small"><span class="badge">Nota</span> API-Football puede devolver distintos bookmakers; la columna <b>Book API-Football</b> muestra la casa real disponible para cada mercado. <b>Cuota justa</b> es 1/probabilidad del modelo. Betano se scrapea en vivo desde betano.pe y puede cambiar.</p>
     <div class="tablewrap" style="max-height:none;margin-top:14px">
       <table id="summary">
-        <thead><tr><th>Hora</th><th>Partido</th><th>Pick principal</th><th>Prob</th><th>Cuota justa</th><th>Cuota API-Football</th><th>EV API-Football</th><th>Cuota Betano</th><th>EV Betano</th><th>Score</th><th>Perfil</th><th>Cobertura Betano</th><th>Mercados</th><th>Con API-Football</th><th>Con Betano</th><th>EV+ API-Football</th><th>EV+ Betano</th></tr></thead>
+        <thead><tr><th>Hora</th><th>Partido</th><th>Pick principal</th><th>Contexto de plantilla</th><th>U recomendadas · plan</th><th>Prob</th><th>Cuota justa</th><th>Cuota API-Football</th><th>EV API-Football</th><th>Cuota Betano</th><th>EV Betano</th><th>Score</th><th>Perfil</th><th>Cobertura Betano</th><th>Mercados</th><th>Con API-Football</th><th>Con Betano</th><th>EV+ API-Football</th><th>EV+ Betano</th></tr></thead>
         <tbody>{summary_rows}</tbody>
       </table>
     </div>
   </section>
   <section class="card panel" data-view="auditoria" hidden>
-    <details><summary>Desplegar auditoría del modelo e inputs usados</summary>
     <h2>Auditoría del modelo: últimos partidos usados</h2>
     <p class="small">Esta tabla muestra los partidos recientes que alimentaron el cálculo por equipo. Si el torneo actual no tiene muestra suficiente, el modelo usa fallback multi-competición; por ejemplo Liga, copas y amistosos recientes disponibles en API-Football.</p>
     <div class="tablewrap" style="max-height:58vh">
@@ -712,11 +725,10 @@ th{{position:sticky;top:0;background:#18233a;z-index:2;color:#cfe0ff;cursor:poin
         <tbody>{"".join(audit_rows)}</tbody>
       </table>
     </div>
-    </details>
   </section>
   <section class="card panel" data-view="alternativas" hidden>
-    <h2>Alternativas históricas al corte · no combinada validada</h2>
-    <p class="small">Hasta {'tres' if data.get('automatic_min_probability') is not None else 'dos'} candidatos de familias distintas. Son opciones para elegir: no una combinada validada ni una probabilidad conjunta. No se exige completar picks por partido.</p>
+    <h2>Alternativas · Vista combinada sugerida en revisión</h2>
+    <p class="small">Hasta dos candidatos de familias distintas. Son opciones para elegir: no una combinada validada ni una probabilidad conjunta. No se exige completar picks por partido.</p>
     <div class="tablewrap" style="max-height:55vh">
       <table id="combo">
         <thead><tr><th>Partido</th><th>#</th><th>Pick</th><th>Perfil</th><th>Prob</th><th>Cuota justa</th><th>Book API-Football</th><th>Cuota API-Football</th><th>EV API-Football</th><th>Cuota Betano</th><th>EV Betano</th><th>Score</th><th>Alerta</th></tr></thead>
@@ -796,28 +808,20 @@ def main() -> None:
     parser.add_argument("--date", required=True)
     parser.add_argument("--prefix", required=True)
     parser.add_argument("--output-dir", default="outputs")
-    parser.add_argument("--metric-evidence", help="Auditoría de métricas ligada por SHA-256 al snapshot fuente")
     args = parser.parse_args()
 
     src = Path(args.source)
     out = Path(args.output_dir)
     out.mkdir(exist_ok=True)
     data = json.load(open(src, encoding="utf-8"))
-    # Export is a view of the source snapshot. Current eligibility is evaluated
-    # separately by the template, never by rewriting historical selections/odds.
+    data = apply_policy(data)
     rows, summary, top_ev = build_rows(data)
 
     html_path = out / f"{args.prefix}.html"
     csv_path = out / f"{args.prefix}_todos_los_mercados.csv"
     write_csv(rows, csv_path)
     write_player_csv(data, out / f'{args.prefix}_jugadores.csv')
-    metric_evidence=None
-    if args.metric_evidence:
-        metric_payload=json.loads(Path(args.metric_evidence).read_text(encoding='utf-8'))
-        if metric_payload.get('source_sha256')!=hashlib.sha256(src.read_bytes()).hexdigest():
-            raise ValueError('La auditoría de métricas no corresponde al snapshot fuente')
-        metric_evidence=metric_payload['rows']
-    write_html(rows, summary, data, src, build_title(data, args.date), html_path, metric_evidence=metric_evidence)
+    write_html(rows, summary, data, src, build_title(data, args.date), html_path)
 
     print(html_path.resolve())
     print(csv_path.resolve())

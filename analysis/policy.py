@@ -3,7 +3,7 @@ from copy import deepcopy
 import math
 from datetime import datetime, timezone
 
-POLICY_VERSION = 'selection-v2'
+POLICY_VERSION = 'selection-v3-context'
 MIN_SAMPLE = 6
 MIN_EV = .02
 
@@ -49,6 +49,8 @@ def apply_policy(data):
     result['selection_policy'] = POLICY_VERSION
     result.setdefault('calibration_status', 'Pendiente de validación temporal; probabilidades no garantizadas')
     for match in result.get('results', []):
+        from analysis.context_gate import evaluate
+        match['context_assessment'] = evaluate(match)
         if 'legacy_recommended_pick' not in match:
             match['legacy_recommended_pick'] = deepcopy(match.get('recommended_pick'))
         inputs = (match.get('model_audit') or {}).get('team_inputs') or {}
@@ -57,11 +59,17 @@ def apply_policy(data):
         if match.get('kickoff_lima'):
             eligible = eligible and datetime.fromisoformat(match['kickoff_lima']) > datetime.now(timezone.utc)
         candidates = []
+        previews = []
         for market in match.get('all_markets', []):
             family = market.get('key','').split(':')[0]
             advanced_family = 'FIRST_HALF_TOTALS' if family=='FIRST_HALF_TOTALS' else next((f for f in ['CORNERS','SHOTS','CARDS'] if family.startswith(f)), None)
             market_sample = min(sample, (match.get('model_audit') or {}).get('advanced_sample_min',{}).get(advanced_family,0)) if advanced_family else sample
-            market['selection_reasons'] = reasons(market, market_sample, eligible)
+            base_reasons = reasons(market, market_sample, eligible)
+            market['selection_reasons'] = base_reasons+match['context_assessment']['reasons']
+            market['model_preview_role'] = None
+            if not base_reasons and result.get('automatic_min_probability') is None:
+                previews.append(market)
+            market['context_state'] = match['context_assessment']['state']
             market['sample_min'] = market_sample
             market['calibration_status'] = result['calibration_status']
             market['selection_role'] = 'Solo análisis'
@@ -92,8 +100,23 @@ def apply_policy(data):
             market['selection_role'] = 'Principal' if index == 0 else 'Alternativa'
         match['recommended_pick'] = deepcopy(selected[0]) if selected else None
         match['alternative_picks'] = deepcopy(selected[1:])
-        match['selection_status'] = 'Candidato provisional; no apuesta automática' if selected else 'Sin apuesta'
-    return result
+        # Display-only model projection. Never replaces the eligible pick used by
+        # Telegram, settlement or original-principal performance measurements.
+        previews.sort(key=lambda m:m.get('combined_recommendation_score',m.get('recommendation_score',0)),reverse=True)
+        model_selected=[]; model_families=set()
+        for preview in previews:
+            family=preview['key'].split(':')[0]
+            if family in model_families: continue
+            model_families.add(family);model_selected.append(preview)
+            preview['model_preview_role']='Principal preliminar' if len(model_selected)==1 else 'Alternativa preliminar'
+            if len(model_selected)==3: break
+        match['model_preview_pick']=deepcopy(model_selected[0]) if model_selected else None
+        match['model_preview_alternatives']=deepcopy(model_selected[1:])
+        match['model_preview_notice']='Resultado preliminar del modelo; alineaciones/rotaciones sin ajuste cuantitativo validado. Cuotas históricas al corte, revalidar antes de apostar. No habilita avisos ni cuenta como principal validado.'
+        match['selection_status'] = ('Candidato provisional; no apuesta automática' if selected else
+            'Pendiente de alineación/contexto · sin apuesta' if eligible and not match['context_assessment']['eligible'] else 'Sin apuesta')
+    from analysis.units import attach_units
+    return attach_units(result)
 
 
 def compatible_keys(keys):
