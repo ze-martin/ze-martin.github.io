@@ -83,4 +83,4 @@ def project(history, reports, confirmed=None):
                           'Candidatos por frecuencia de titularidad y posición general en hasta seis onces; no mide calidad del sustituto.',
                           'Una duda se evalúa con/sin participación; no se convierte en baja confirmada.',
                           'Sin noticia de baja no equivale a disponibilidad confirmada. No contempla fichajes sin histórico ni todas las decisiones técnicas.',
-                          'Sin pesos de escenarios ni modificación de goles esperados, probabilidad, EV, política o U.']}
+                          'Este constructor no asigna pesos ni modifica el modelo original, EV, política o U. El experimento XI, si existe, se calcula y etiqueta por separado.']}

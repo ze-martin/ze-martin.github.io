@@ -1,0 +1,4 @@
+# Optional, local-only experimental training; rendering needs no ML libraries.
+numpy>=1.26,<3
+scipy>=1.11,<2
+scikit-learn>=1.4,<2

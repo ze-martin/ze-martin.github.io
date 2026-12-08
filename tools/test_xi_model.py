@@ -1,0 +1,77 @@
+import unittest,math,importlib.util,copy,tempfile,json
+from pathlib import Path
+from datetime import datetime,timezone,timedelta
+from unittest.mock import patch
+import sys
+ROOT=Path(__file__).resolve().parents[1];sys.path.insert(0,str(ROOT))
+from analysis.xi_model import score_probability,features,intensity,predict,clean_records,train
+
+def row(i=0):
+    return {'fixture_id':i+1,'kickoff':(datetime(2025,1,1,tzinfo=timezone.utc)+timedelta(days=i)).isoformat(),
+            'league_id':1,'home_id':1,'away_id':2,'home_xi':list(range(1,12)),
+            'away_xi':list(range(20,31)),'home_goals':i%4,'away_goals':i%3}
+
+class XiTests(unittest.TestCase):
+    def test_score_distribution_and_events(self):
+        h,a=1.7,.9
+        self.assertAlmostEqual(sum(score_probability('1X2:'+s,h,a) for s in ['HOME','DRAW','AWAY']),1,places=10)
+        self.assertAlmostEqual(score_probability('BTTS:YES',h,a),(1-math.exp(-h))*(1-math.exp(-a)),places=10)
+        self.assertAlmostEqual(score_probability('TOTALS:OVER_1_5',h,a),1-math.exp(-h-a)*(1+h+a),places=10)
+        self.assertAlmostEqual(score_probability('TEAM_TOTAL_HOME:UNDER_1_5',h,a),math.exp(-h)*(1+h),places=10)
+        self.assertIsNone(score_probability('FIRST_HALF_TOTALS:UNDER_1_5',h,a))
+        self.assertIsNone(score_probability('CORNERS_TOTALS:OVER_8_5',h,a))
+    def test_fitted_coefficients_change_goal_intensity_not_fixed_percent(self):
+        r=row();m={'features':['attack_player:1','defence_player:20'],'coefficients':[.4,-.2],'intercept':math.log(1.2),'players':True}
+        before=intensity(m,r,'home');r['home_xi'][0]=99;after=intensity(m,r,'home')
+        self.assertAlmostEqual(before,1.2*math.exp(.2));self.assertAlmostEqual(after,1.2*math.exp(-.2))
+        self.assertNotEqual(score_probability('TOTALS:OVER_2_5',before,.9)-score_probability('TOTALS:OVER_2_5',after,.9),.25)
+    def test_side_separation(self):
+        f=features(row(),'home');g=features(row(),'away')
+        self.assertIn('attack_player:1',f);self.assertIn('defence_player:1',g)
+        self.assertEqual(f['home'],1);self.assertEqual(g['home'],0)
+    def test_no_future_or_duplicate_training(self):
+        with self.assertRaises(ValueError):clean_records([row()],row()['kickoff'])
+        with self.assertRaises(ValueError):clean_records([row(),row()],'2026-01-01T00:00:00Z')
+        r=row();r['home_xi'][0]=r['home_xi'][1]
+        with self.assertRaises(ValueError):clean_records([r],'2026-01-01T00:00:00Z')
+    def test_unsupported_or_unknown_players_no_fake_probability(self):
+        r=row();model={'features':[],'coefficients':[],'intercept':0.,'players':True}
+        artifact={'model':model,'team_matches':{'1':10,'2':10},'player_starts':{str(p):5 for p in r['home_xi']+r['away_xi']}}
+        p=predict(artifact,r,'BTTS:YES',r['home_xi'],r['away_xi'])
+        self.assertAlmostEqual(p['probability'],(1-math.exp(-1))**2)
+        with self.assertRaises(ValueError):predict(artifact,r,'BTTS:YES',[99]+r['home_xi'][1:],r['away_xi'])
+        with self.assertRaises(ValueError):predict(artifact,r,'BTTS:YES',r['home_xi'][:-1],r['away_xi'])
+        with self.assertRaises(ValueError):predict(artifact,r,'FIRST_HALF_TOTALS:UNDER_1_5',r['home_xi'],r['away_xi'])
+    @unittest.skipUnless(importlib.util.find_spec('sklearn'),'Optional training dependency')
+    def test_temporal_training_actual_fit(self):
+        records=[row(i) for i in range(100)]
+        original=copy.deepcopy(records)
+        fitted=train(records,'2026-01-01T00:00:00Z')
+        self.assertEqual(records,original)
+        self.assertEqual(fitted['audit']['train']+fitted['audit']['validation']+fitted['audit']['test'],100)
+        self.assertFalse(fitted['audit']['operational_policy_enabled'])
+        self.assertTrue(fitted['model']['coefficients'])
+        self.assertLess(fitted['audit']['split_train_end'],fitted['audit']['split_validation_end'])
+    def test_private_model_is_not_portable_dashboard_data(self):
+        from tools.finish_restricted_protocol import compact_public_report
+        d=compact_public_report({'xi_model_private':'SECRET_PRIVATE_PATH','results':[]})
+        self.assertNotIn('xi_model_private',d)
+    def test_experimental_ledger_separate_and_immutable(self):
+        from db.performance_store import PerformanceStore
+        import sqlite3
+        with tempfile.TemporaryDirectory() as tmp:
+            s=PerformanceStore(Path(tmp)/'ledger.sqlite');s.initialize()
+            d={'results':[{'match_id':1,'xi_prediction':{'version':'test-xi','market_key':'BTTS:YES','probability':.6,'original_probability':.8,'computed_at':'2026-01-01T00:00:00Z'}}]}
+            sid=s.freeze_xi(d);s.freeze_xi(d)
+            with s.connect() as c:
+                self.assertEqual(c.execute('select count(*) from experimental_xi_prediction').fetchone()[0],1)
+                self.assertEqual(c.execute('select count(*) from pick_snapshot').fetchone()[0],0)
+                with self.assertRaises(sqlite3.IntegrityError):c.execute('update experimental_xi_prediction set probability=1')
+    def test_forecast_policy_does_not_use_xi_probability(self):
+        from tools.test_protocol_v2 import sample_data
+        from analysis.policy import apply_policy
+        d=sample_data();d['results'][0]['xi_prediction']={'probability':.001}
+        r=apply_policy(d)['results'][0]
+        self.assertEqual(r['recommended_pick']['probability'],.8)
+
+if __name__=='__main__':unittest.main()

@@ -49,6 +49,14 @@ class PerformanceStore:
               role TEXT NOT NULL, units REAL NOT NULL, active_units REAL NOT NULL,
               policy_version TEXT NOT NULL, recorded_at TEXT NOT NULL, payload TEXT NOT NULL,
               PRIMARY KEY(snapshot_id,fixture_id));
+            CREATE TABLE IF NOT EXISTS experimental_xi_prediction (
+              snapshot_id TEXT NOT NULL, fixture_id TEXT NOT NULL, model_version TEXT NOT NULL,
+              market_key TEXT, probability REAL, original_probability REAL, computed_at TEXT NOT NULL,
+              payload TEXT NOT NULL, PRIMARY KEY(snapshot_id,fixture_id));
+            CREATE TRIGGER IF NOT EXISTS immutable_xi_update BEFORE UPDATE ON experimental_xi_prediction
+              BEGIN SELECT RAISE(ABORT,'Experimental XI predictions are immutable'); END;
+            CREATE TRIGGER IF NOT EXISTS immutable_xi_delete BEFORE DELETE ON experimental_xi_prediction
+              BEGIN SELECT RAISE(ABORT,'Experimental XI predictions are immutable'); END;
             CREATE TRIGGER IF NOT EXISTS immutable_units_update BEFORE UPDATE ON unit_recommendation_snapshot
               BEGIN SELECT RAISE(ABORT,'Unit recommendations are immutable'); END;
             CREATE TRIGGER IF NOT EXISTS immutable_units_delete BEFORE DELETE ON unit_recommendation_snapshot
@@ -96,6 +104,18 @@ class PerformanceStore:
                     c.execute('INSERT OR IGNORE INTO pick_snapshot VALUES (?,?,?,?,?,?,?,?,?,?,?)',
                               (pid, sid, str(match['match_id']), match['match'], match.get('kickoff_lima'), role, key,
                                market.get('probability'), json.dumps(quotes), match.get('league'), market.get('sample_min')))
+        if data.get('xi_experiment_enabled'):self.freeze_xi(data,sid)
+        return sid
+
+    def freeze_xi(self,data,snapshot_id=None):
+        sid=snapshot_id or hashlib.sha256(json.dumps(data,sort_keys=True,ensure_ascii=False).encode()).hexdigest()
+        with self.connect() as c:
+            for m in data.get('results',[]):
+                x=m.get('xi_prediction')
+                if not x:continue
+                c.execute('INSERT OR IGNORE INTO experimental_xi_prediction VALUES (?,?,?,?,?,?,?,?)',
+                          (sid,str(m['match_id']),x['version'],x.get('market_key'),x.get('probability'),
+                           x.get('original_probability'),x['computed_at'],json.dumps(x,ensure_ascii=False)))
         return sid
 
     def pending(self):

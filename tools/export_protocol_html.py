@@ -194,6 +194,8 @@ def build_rows(data: dict) -> tuple[list[dict], list[dict], dict[str, list[dict]
         from analysis.units import display_units
         unit_plan=result.get('unit_recommendation') or {}
         from tools.lineup_scenario_view import scenario_html,scenario_csv,comparison_label
+        from tools.xi_view import label as xi_label,details as xi_details
+        xi=result.get('xi_prediction') or {}
         rec = result.get("recommended_pick") or {}
         preliminary = not rec and bool(result.get('model_preview_pick'))
         if preliminary: rec=result['model_preview_pick']
@@ -236,6 +238,8 @@ def build_rows(data: dict) -> tuple[list[dict], list[dict], dict[str, list[dict]
                 "pick": ('Publicado anteriormente · ' if historical else 'Modelo preliminar · ' if preliminary else '')+clean(rec.get("market")) if rec else result.get('selection_status') or 'Sin apuesta',
                 "contexto": '; '.join((result.get('context_assessment') or {}).get('reasons',[])+(result.get('context_assessment') or {}).get('warnings',[])+(result.get('context_assessment') or {}).get('news_findings',[])+([reference.get('notice','Referencia histórica, no recomendación nueva')] if historical else [])) or (result.get('context_assessment') or {}).get('state','No verificado'),
                 "prob": pct(rec.get("probability")),
+                "prob_xi":xi_label(result),
+                "xi_details":xi_details(result),
                 "xi_comparacion":comparison_label(result),
                 "cuota_justa": money(rec.get("fair_odds")),
                 "cuota_api": money(numeric(rec, "odds_api", "odds")),
@@ -282,6 +286,11 @@ def build_rows(data: dict) -> tuple[list[dict], list[dict], dict[str, list[dict]
                     "key": market.get("key") or "",
                     "rol_seleccion": market.get('selection_role') or 'Solo análisis',
                     "rol_modelo_preliminar": market.get('model_preview_role') or '',
+                    "xi_prob_num":xi.get('probability','') if xi.get('market_key')==market.get('key') else '',
+                    "xi_estado":xi.get('status','') if xi.get('market_key')==market.get('key') else '',
+                    "xi_motivo":xi.get('reason','') if xi.get('market_key')==market.get('key') else '',
+                    "xi_modelo":xi.get('version','') if xi.get('market_key')==market.get('key') else '',
+                    "xi_corte_entrenamiento":xi.get('cutoff_training','') if xi.get('market_key')==market.get('key') else '',
                     "u_recomendadas": unit_plan.get('units','') if unit_plan.get('market_key')==market.get('key') else '',
                     "u_activas": unit_plan.get('active_units','') if unit_plan.get('market_key')==market.get('key') else '',
                     "u_estado": unit_plan.get('status','') if unit_plan.get('market_key')==market.get('key') else '',
@@ -354,6 +363,7 @@ def write_csv(rows: list[dict], path: Path) -> None:
         "key",
         "rol_seleccion",
         "rol_modelo_preliminar",
+        "xi_prob_num","xi_estado","xi_motivo","xi_modelo","xi_corte_entrenamiento",
         "u_recomendadas", "u_activas", "u_estado", "u_politica", "u_registradas_utc",
         "escenarios_version","escenarios_consulta_utc","esquema_observado_local","once_probable_local","bajas_local","dudas_local",
         "esquema_observado_visita","once_probable_visita","bajas_visita","dudas_visita",
@@ -534,6 +544,7 @@ def write_html(rows: list[dict], summary: list[dict], data: dict, src: Path, tit
         "contexto",
         "unidades",
         "prob",
+        "prob_xi",
         "xi_comparacion",
         "cuota_justa",
         "cuota_api",
@@ -551,6 +562,7 @@ def write_html(rows: list[dict], summary: list[dict], data: dict, src: Path, tit
     ]
     summary_rows = "\n".join(
         "<tr>" + "".join('<td class="context-cell">'+context_disclosure(item[key],item['partido'])+item['formaciones']+'</td>' if key=='contexto' else
+            '<td>'+html.escape(item[key])+item['xi_details']+'</td>' if key=='prob_xi' else
             '<td title="'+html.escape(str(item[key]),quote=True)+'">Preliminar</td>' if key=='perfil' and str(item[key]).startswith('Preliminar') else
             f"<td>{html.escape(str(item[key]))}</td>" for key in summary_keys) + "</tr>"
         for item in summary
@@ -568,6 +580,8 @@ def write_html(rows: list[dict], summary: list[dict], data: dict, src: Path, tit
         values=[match.get('match',''),assessment.get('state','No verificado'),context.get('queried_at','No consultado'),*details,reasons,context.get('model_note','Sin ajuste de plantilla validado')]
         context_rows.append('<tr>'+''.join('<td>'+html.escape(str(v))+'</td>' for v in values)+'</tr>')
     context_html='<section class="card panel" data-view="auditoria" hidden><h2>Alineaciones, bajas y rotaciones</h2><p>Sin once confirmado o con rotación importante no se elige principal ni alternativas. Cuatro cambios es una guarda provisional, no una reducción porcentual calibrada. Noticias no verificadas no significa que no existan novedades.</p><div class="tablewrap"><table><thead><tr><th>Partido</th><th>Contexto</th><th>Consulta UTC original</th><th>Local</th><th>Visitante</th><th>Motivos y avisos</th><th>Modelo</th></tr></thead><tbody>'+''.join(context_rows)+'</tbody></table></div></section>'
+    from tools.xi_view import audit_html
+    context_html+=audit_html(data)
     combo = build_combo_rows(rows)
     combo_rows = "\n".join(
         "<tr>"
@@ -710,6 +724,7 @@ th{{position:sticky;top:0;background:#18233a;z-index:2;color:#cfe0ff;cursor:poin
   {context_html}
   <section class="card panel" data-view="principales">
     <h2>Pick principal por partido · o Sin apuesta</h2>
+    <p class="small">Prob. pick con XI — experimental: segundo modelo Poisson con efectos de jugadores/equipos/localía aprendidos y regularización seleccionada temporalmente. Calcula el MISMO mercado bajo un XI probable, no resta porcentajes por bajas. No es calibración validada ni efecto causal aislado de las sustituciones; compara modelos distintos. No se usa para EV, selección, U ni Telegram: cuota justa y EV siguen correspondiendo al modelo ORIGINAL. Si faltan 22 titulares o muestra suficiente, No calculada. No se extrapola a tarjetas, córners o primer tiempo. Revisar el resultado de la validación temporal en Auditoría.</p>
     <p class="small">Comparación junto a Prob. modelo: XI vs habitual cuenta cuántos jugadores coinciden con el once habitual estimado (L = local, V = visita) y los cambios de nombres; NO es una segunda probabilidad, no mide calidad del suplente ni ajusta el pronóstico. Once incompleto o muestra insuficiente se indican sin inventar cifras.</p>
     <p class="small">U recomendadas · plan: tamaño fijo provisional de 0,25u, no calibrado ni optimizado por probabilidad/EV. Un preliminar muestra 0,25u condicionadas y 0u activas hasta validar contexto y cuota. Sin apuesta: 0u. Histórico sin registro: No registrado. 1u no tiene un valor monetario acordado; no son importes reales apostados. Los planes son del corte original, no instrucciones en vivo.</p>
     <div class="kpis">
@@ -721,7 +736,7 @@ th{{position:sticky;top:0;background:#18233a;z-index:2;color:#cfe0ff;cursor:poin
     <p class="small"><span class="badge">Nota</span> API-Football puede devolver distintos bookmakers; la columna <b>Book API-Football</b> muestra la casa real disponible para cada mercado. <b>Cuota justa</b> es 1/probabilidad del modelo. Betano se scrapea en vivo desde betano.pe y puede cambiar.</p>
     <div class="tablewrap" style="max-height:none;margin-top:14px">
       <table id="summary">
-        <thead><tr><th>Hora</th><th>Partido</th><th>Pick principal</th><th>Contexto de plantilla</th><th>U recomendadas · plan</th><th>Prob. modelo</th><th>XI vs habitual · L / V</th><th>Cuota justa</th><th>Cuota API-Football</th><th>EV API-Football</th><th>Cuota Betano</th><th>EV Betano</th><th>Score</th><th>Perfil</th><th>Cobertura Betano</th><th>Mercados</th><th>Con API-Football</th><th>Con Betano</th><th>EV+ API-Football</th><th>EV+ Betano</th></tr></thead>
+        <thead><tr><th>Hora</th><th>Partido</th><th>Pick principal</th><th>Contexto de plantilla</th><th>U recomendadas · plan</th><th>Prob. modelo</th><th>Prob. pick con XI — experimental</th><th>XI vs habitual · L / V</th><th>Cuota justa</th><th>Cuota API-Football</th><th>EV API-Football</th><th>Cuota Betano</th><th>EV Betano</th><th>Score</th><th>Perfil</th><th>Cobertura Betano</th><th>Mercados</th><th>Con API-Football</th><th>Con Betano</th><th>EV+ API-Football</th><th>EV+ Betano</th></tr></thead>
         <tbody>{summary_rows}</tbody>
       </table>
     </div>

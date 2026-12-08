@@ -116,7 +116,11 @@ def apply_policy(data):
         match['selection_status'] = ('Candidato provisional; no apuesta automática' if selected else
             'Pendiente de alineación/contexto · sin apuesta' if eligible and not match['context_assessment']['eligible'] else 'Sin apuesta')
     from analysis.units import attach_units
-    return attach_units(result)
+    result=attach_units(result)
+    if result.get('xi_experiment_enabled'):
+        from services.xi_experiment import attach
+        result=attach(result)
+    return result
 
 
 def compatible_keys(keys):
