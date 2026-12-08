@@ -42,6 +42,8 @@ def evaluate(match, now=None):
             why.append('Rotación importante '+label+': '+str(changes)+' cambios; impacto no modelado')
         if team.get('usual_absences_reported'):
             why.append('Bajas reportadas entre titulares habituales '+label+'; impacto no modelado')
+        if (team.get('probable_lineup') or {}).get('confirmed_availability_conflicts'):
+            why.append('Once confirmado contradice bajas reportadas '+label+': revisar fuentes')
     news=context.get('news') or {}
     if news.get('state')=='invalid': why.append('Evidencia de noticias inválida o vencida')
     if news.get('state')=='reviewed':

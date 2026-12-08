@@ -193,6 +193,7 @@ def build_rows(data: dict) -> tuple[list[dict], list[dict], dict[str, list[dict]
         audit_fields = result_audit(result)
         from analysis.units import display_units
         unit_plan=result.get('unit_recommendation') or {}
+        from tools.lineup_scenario_view import scenario_html,scenario_csv
         rec = result.get("recommended_pick") or {}
         preliminary = not rec and bool(result.get('model_preview_pick'))
         if preliminary: rec=result['model_preview_pick']
@@ -231,6 +232,7 @@ def build_rows(data: dict) -> tuple[list[dict], list[dict], dict[str, list[dict]
                 "hora": result.get("time_lima", ""),
                 "partido": result.get("match", ""),
                 "unidades": display_units(result),
+                "formaciones":scenario_html(result),
                 "pick": ('Publicado anteriormente · ' if historical else 'Modelo preliminar · ' if preliminary else '')+clean(rec.get("market")) if rec else result.get('selection_status') or 'Sin apuesta',
                 "contexto": '; '.join((result.get('context_assessment') or {}).get('reasons',[])+(result.get('context_assessment') or {}).get('warnings',[])+(result.get('context_assessment') or {}).get('news_findings',[])+([reference.get('notice','Referencia histórica, no recomendación nueva')] if historical else [])) or (result.get('context_assessment') or {}).get('state','No verificado'),
                 "prob": pct(rec.get("probability")),
@@ -267,6 +269,7 @@ def build_rows(data: dict) -> tuple[list[dict], list[dict], dict[str, list[dict]
             rows.append(
                 {
                     "fecha": result.get("date_lima", ""),
+                    **scenario_csv(result),
                     "hora": result.get("time_lima", ""),
                     "partido": result.get("match", ""),
                     "bookmaker_api": (market.get("bookmaker_api") or market.get("bookmaker") or result.get("bookmaker") or "") if api_odds is not None else "",
@@ -351,6 +354,8 @@ def write_csv(rows: list[dict], path: Path) -> None:
         "rol_seleccion",
         "rol_modelo_preliminar",
         "u_recomendadas", "u_activas", "u_estado", "u_politica", "u_registradas_utc",
+        "escenarios_version","escenarios_consulta_utc","esquema_observado_local","once_probable_local","bajas_local","dudas_local",
+        "esquema_observado_visita","once_probable_visita","bajas_visita","dudas_visita",
         "motivo_seleccion",
         "calibracion",
         "contexto_plantilla",
@@ -541,7 +546,7 @@ def write_html(rows: list[dict], summary: list[dict], data: dict, src: Path, tit
         "ev_betano_pos",
     ]
     summary_rows = "\n".join(
-        "<tr>" + "".join('<td class="context-cell">'+context_disclosure(item[key],item['partido'])+'</td>' if key=='contexto' else
+        "<tr>" + "".join('<td class="context-cell">'+context_disclosure(item[key],item['partido'])+item['formaciones']+'</td>' if key=='contexto' else
             '<td title="'+html.escape(str(item[key]),quote=True)+'">Preliminar</td>' if key=='perfil' and str(item[key]).startswith('Preliminar') else
             f"<td>{html.escape(str(item[key]))}</td>" for key in summary_keys) + "</tr>"
         for item in summary

@@ -70,7 +70,7 @@ def collect(api, fixture, history_api=None):
         confirmed = len(xi)==11 and None not in xi and len(set(xi))==11
         recent = query('fixtures', {'team': team['id'], 'last': 10, 'status': 'FT'})
         recent = sorted([f for f in recent if f['fixture']['status']['short'] in {'FT','AET','PEN'}
-                         and timestamp(f['fixture']['date']) < min(cutoff,now)],
+                         and (min(cutoff,now)-timestamp(f['fixture']['date'])).total_seconds()>=10800],
                         key=lambda f:timestamp(f['fixture']['date']), reverse=True)[:6]
         prior = []
         seen = set()
@@ -79,18 +79,22 @@ def collect(api, fixture, history_api=None):
             if old_id in seen: continue
             seen.add(old_id)
             try:
-                from services.player_markets import fixture_player_history
-                payload = fixture_player_history(history_api,old_id,team['id'],old)
+                # Player statistics can mark unused substitutes False too. Use
+                # historical official startXI, never a False flag as proof.
+                payload = api._api_get('fixtures/lineups',{'fixture':old_id})
                 if payload.get('errors'): continue
                 rows = [r for r in payload.get('response',[]) if r.get('team',{}).get('id')==team['id']]
-                starters = []
+                starters = [];players=[]
                 if len(rows)==1:
-                    for player in rows[0].get('players',[]):
-                        stats = player.get('statistics',[])
-                        if stats and stats[0].get('games',{}).get('substitute') is False:
-                            starters.append(player['player']['id'])
+                    for entry in rows[0].get('startXI',[]):
+                        player=entry.get('player',{})
+                        starters.append(player.get('id'))
+                        players.append({'id':player.get('id'),'name':player.get('name'),
+                                        'position':player.get('pos'),'grid':player.get('grid')})
                 if len(starters)==11 and len(set(starters))==11 and None not in starters:
-                    prior.append({'fixture_id':old_id,'kickoff':old['fixture']['date'],'starters':starters})
+                    prior.append({'fixture_id':old_id,'kickoff':old['fixture']['date'],'starters':starters,
+                                  'players':players,'formation':rows[0].get('formation'),
+                                  'source':'API-Football fixtures/lineups startXI'})
             except Exception:
                 errors.append('Titulares históricos no verificables para '+str(old_id))
         counts = Counter(pid for game in prior for pid in game['starters'])
@@ -99,14 +103,21 @@ def collect(api, fixture, history_api=None):
         usual = sorted(recency,key=lambda pid:(-counts[pid],recency.index(pid)))[:11]
         sufficient = len(prior)>=MIN_HISTORY and len(usual)==11
         missing = sorted(set(usual)-set(xi)) if confirmed and sufficient else []
-        absences = [r.get('player',{}).get('id') for r in injuries if r.get('team',{}).get('id')==team['id']]
+        from services.probable_lineup import availability,project
+        reports=availability(injuries,team['id'])
+        absences = [r['id'] for r in reports if r['status']=='unavailable']
+        projection=project(prior,reports,xi if confirmed else None)
+        projection['confirmed_players']=[{'id':p['player'].get('id'),'name':p['player'].get('name'),
+                                          'position':p['player'].get('pos')} for p in current[0].get('startXI',[])] if confirmed else []
         sides[side] = {'team_id':team['id'],'team':team['name'],'confirmed':confirmed,
             'starters':xi,'usual_starters':usual,'history':prior,'history_sufficient':sufficient,
             'missing_usual':missing,'changes':len(missing) if confirmed and sufficient else None,
             'usual_absences_reported':sorted(set(absences)&set(missing)),
+            'availability':reports,'probable_lineup':projection,
+            'confirmed_players':current[0].get('startXI',[]) if confirmed else [],
             'note':'Once habitual aproximado por frecuencia en seis encuentros; no mide calidad ni importancia individual'}
     return {'version':VERSION,'fixture_id':fid,'kickoff_at':fixture['fixture']['date'],
-        'queried_at':lineup_at,'injuries_queried_at':injury_at,'source':'API-Football fixtures/lineups + fixtures/players + injuries',
+        'queried_at':lineup_at,'injuries_queried_at':injury_at,'source':'API-Football current/historical fixtures/lineups + injuries',
         'sides':sides,'news':news_evidence(fid,now),'errors':sorted(set(errors)),
         'probability_adjustment':None,'model_note':'Probabilidad histórica sin ajuste validado por plantilla'}
 
@@ -125,6 +136,12 @@ def refresh_report(data, fixture_map=None):
                     raise ValueError('Fixture no verificable')
                 fixture=payload['response'][0]
             match['squad_context']=collect(api,fixture,history)
+            match['lineup_scenarios']={
+                'version':'lineup-scenarios-v1',
+                'queried_at':match['squad_context']['queried_at'],
+                'injuries_queried_at':match['squad_context']['injuries_queried_at'],
+                'sides':{side:{'team':value['team'],**value['probable_lineup']}
+                         for side,value in match['squad_context']['sides'].items()}}
         except Exception:
             match['squad_context']={'version':VERSION,'fixture_id':match['match_id'],
                 'errors':['No se pudo verificar el contexto de plantilla'],'sides':{}}
