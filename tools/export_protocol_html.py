@@ -690,7 +690,7 @@ th{{position:sticky;top:0;background:#18233a;z-index:2;color:#cfe0ff;cursor:poin
 <body>
 <header>
   <h1>{html.escape(title)}</h1>
-  <div class="meta">Generado: {html.escape(datetime.now().strftime("%Y-%m-%d %H:%M"))} · Modelo: {html.escape(data.get('model_version','legacy-exact-v1'))} · Política {html.escape(data.get('selection_policy','histórica'))} · {len(summary)} partidos · {len(rows)} mercados</div>
+  <div class="meta">HTML exportado: {html.escape(datetime.now().strftime("%Y-%m-%d %H:%M"))} · Corte original de predicción: {html.escape(str(data.get('generated_at','No registrado')))} · Modelo: {html.escape(data.get('model_version','legacy-exact-v1'))} · Política {html.escape(data.get('selection_policy','histórica'))} · {len(summary)} partidos · {len(rows)} mercados</div>
 </header>
 <main>
   <section class="card guide"><a href="../dashboard.html">Dashboard y resultados históricos</a> · <a href="{html.escape(path.stem)}_jugadores.csv">CSV jugadores</a><br>
@@ -818,8 +818,9 @@ def main() -> None:
     src = Path(args.source)
     out = Path(args.output_dir)
     out.mkdir(exist_ok=True)
-    data = json.load(open(src, encoding="utf-8"))
-    data = apply_policy(data)
+    data = json.loads(src.read_text(encoding="utf-8"))
+    # Export is read-only: policy, units and clocks belong to the stored cut.
+    # Fresh protocol callers select before freezing/exporting, never here.
     rows, summary, top_ev = build_rows(data)
 
     html_path = out / f"{args.prefix}.html"

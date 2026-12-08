@@ -10,6 +10,7 @@ from services.squad_context import collect
 from tools.lineup_scenario_view import scenario_html
 from tools.test_protocol_v2 import sample_data
 from analysis.policy import apply_policy
+import tempfile,json
 
 def game():
     positions=['G']+['D']*4+['M']*3+['F']*3
@@ -53,6 +54,16 @@ class ProbableTests(unittest.TestCase):
         g=game();g['players'][0]['name']='<script>bad()</script>'
         s=scenario_html({'lineup_scenarios':{'sides':{'home':project([g],[])}}})
         self.assertNotIn('<script>',s);self.assertIn('&lt;script&gt;',s)
+    def test_export_preserves_historical_units_and_selection(self):
+        from tools.export_protocol_html import main
+        d=sample_data();d['selection_policy']='stored-original'
+        d['results'][0]['unit_recommendation']={'units':.25,'active_units':0,'market_key':'TOTALS:OVER_1_5','status':'Condicionada','policy_version':'fixed-quarter-v1','recorded_at':'2000-01-01T00:00:00Z'}
+        with tempfile.TemporaryDirectory() as tmp:
+            source=Path(tmp)/'original.json';source.write_text(json.dumps(d),encoding='utf-8');before=source.read_bytes()
+            with patch('sys.argv',['export','--source',str(source),'--date','2026-12-08','--prefix','test','--output-dir',tmp]),patch('tools.export_protocol_html.apply_policy',side_effect=AssertionError('Exportar no debe reseleccionar')):
+                main()
+            self.assertEqual(source.read_bytes(),before)
+            self.assertIn('0,25u',(Path(tmp)/'test.html').read_text(encoding='utf-8'))
     def test_historical_xi_from_lineups_not_substitute_flags(self):
         now=datetime.now(timezone.utc)
         fixture={'fixture':{'id':99,'date':(now+timedelta(days=1)).isoformat()},'teams':{'home':{'id':1,'name':'A'},'away':{'id':2,'name':'B'}}}
