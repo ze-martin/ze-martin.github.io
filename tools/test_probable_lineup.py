@@ -7,7 +7,7 @@ import sys
 ROOT=Path(__file__).resolve().parents[1];sys.path.insert(0,str(ROOT))
 from services.probable_lineup import availability,project
 from services.squad_context import collect
-from tools.lineup_scenario_view import scenario_html
+from tools.lineup_scenario_view import scenario_html,comparison_label,scenario_csv
 from tools.test_protocol_v2 import sample_data
 from analysis.policy import apply_policy
 import tempfile,json
@@ -17,6 +17,32 @@ def game():
     return {'formation':'4-3-3','players':[{'id':i+1,'name':'P'+str(i+1),'position':p} for i,p in enumerate(positions)]}
 
 class ProbableTests(unittest.TestCase):
+    def test_continuity_is_not_outcome_probability(self):
+        p=project([game() for _ in range(6)],[])
+        c=p['base']['comparison'];self.assertEqual(c['shared_starters'],11)
+        self.assertEqual(c['changes'],0);self.assertIsNone(c['outcome_probability'])
+    def test_one_replacement_ten_shared(self):
+        history=[game() for _ in range(6)]
+        history[-1]['players'][1]={'id':12,'name':'Replacement','position':'D'}
+        p=project(history,[{'id':2,'name':'P2','status':'unavailable'}])
+        c=p['base']['comparison'];self.assertEqual(c['shared_starters'],10)
+        self.assertEqual(c['changes'],1);self.assertEqual(c['in'][0]['id'],12)
+        self.assertEqual(c['out'][0]['id'],2)
+        match={'lineup_scenarios':{'sides':{'home':p}}}
+        self.assertIn('10/11',comparison_label(match))
+        self.assertEqual(scenario_csv(match)['xi_coincidencias_local'],10)
+    def test_incomplete_and_low_sample_no_fake_change_count(self):
+        p=project([game() for _ in range(4)],[{'id':2,'status':'unavailable'}])
+        self.assertFalse(p['base']['comparison']['complete'])
+        self.assertIsNone(p['base']['comparison']['changes'])
+        self.assertIn('incompleto',comparison_label({'lineup_scenarios':{'sides':{'home':p}}}))
+        self.assertFalse(project([game()],[])['base']['comparison']['comparable'])
+    def test_confirmed_comparison_distinct_from_probable(self):
+        p=project([game() for _ in range(4)],[],[1]+list(range(3,12))+[99])
+        self.assertEqual(p['base']['comparison']['shared_starters'],11)
+        self.assertEqual(p['confirmed_comparison']['shared_starters'],10)
+        label=comparison_label({'lineup_scenarios':{'sides':{'home':p}}})
+        self.assertIn('10/11',label);self.assertIn('confirmado',label)
     def test_complete_reference_is_not_confirmed(self):
         p=project([game() for _ in range(6)],[])
         self.assertTrue(p['base']['complete']);self.assertFalse(p['base']['confirmed'])

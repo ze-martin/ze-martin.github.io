@@ -39,6 +39,20 @@ def project(history, reports, confirmed=None):
     shape=Counter(p.get('position') for p in reference['players']) if reference else Counter()
     valid_shape=shape.get('G')==1 and sum(shape.values())==11 and set(shape)<=set(ROLES)
     baseline=sorted(people.values(),key=lambda p:(-p['starts'],p['recency'],p['name']))
+    habitual=[]
+    if valid_shape:
+        for pos in ROLES:habitual.extend([p for p in baseline if p['position']==pos][:shape[pos]])
+    def comparison(players,complete):
+        ids={p['id'] for p in players};usual={p['id'] for p in habitual}
+        comparable=len(usual)==11 and len(history)>=4
+        common=len(ids & usual) if comparable else None
+        return {'version':'lineup-comparison-v1','comparable':comparable,'reference_size':len(usual),
+                'shared_starters':common,'complete':complete,'sample':len(history),
+                'changes':11-common if comparable and complete else None,
+                'out':[p for p in habitual if p['id'] not in ids] if comparable else [],
+                'in':[p for p in players if p['id'] not in usual] if comparable else [],
+                'outcome_probability':None,
+                'note':'Coincidencia de jugadores con el once habitual estimado; NO probabilidad de resultado ni impacto de calidad.'}
     def scenario(include_doubts):
         chosen=[];missing={}
         if valid_shape:
@@ -47,8 +61,10 @@ def project(history, reports, confirmed=None):
                             ({'unavailable','unverified','conflict'} if include_doubts else {'unavailable','doubtful','unverified','conflict'})]
                 chosen.extend(candidates[:shape[pos]])
                 if len(candidates)<shape[pos]:missing[pos]=shape[pos]-len(candidates)
-        return {'players':chosen,'unfilled_roles':missing,'complete':valid_shape and len(chosen)==11,
-                'includes_doubts':include_doubts,'confirmed':False}
+        complete=valid_shape and len(chosen)==11
+        return {'players':chosen,'unfilled_roles':missing,'complete':complete,
+                'includes_doubts':include_doubts,'confirmed':False,
+                'comparison':comparison(chosen,complete)}
     base=scenario(False)
     doubts=[r for r in reports.values() if r['status']=='doubtful']
     conflicts=[]
@@ -56,6 +72,8 @@ def project(history, reports, confirmed=None):
         if reports.get(pid,{}).get('status') in {'unavailable','conflict'}:conflicts.append(reports[pid])
     return {'version':VERSION,'state':'Once confirmado disponible; escenario histórico separado' if confirmed else 'Muestra reducida: escenario descriptivo no confirmado' if len(history)<4 else 'Escenario probable descriptivo' if base['complete'] else 'Cobertura insuficiente: no se completa el once',
             'confirmed_ids':list(confirmed or []),
+            'confirmed_comparison':comparison([people.get(pid,{'id':pid,'name':str(pid)}) for pid in confirmed],len(set(confirmed))==11) if confirmed else None,
+            'habitual_reference':habitual,
             'reference_formation':formation,'historical_lineups':len(history),'base':base,
             'if_doubts_cleared':scenario(True) if doubts else None,
             'unavailable':[r for r in reports.values() if r['status']=='unavailable'],
