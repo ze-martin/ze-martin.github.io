@@ -54,6 +54,9 @@ def prepare(data):
     for f in fixtures:
         m=wanted[str(f['fixture']['id'])]
         if instant(m['kickoff_lima'])!=instant(f['fixture']['date']):raise ValueError('Horario modificado: requiere protocolo nuevo')
+        for side in ('home','away'):
+            original=(m.get('squad_context',{}).get('sides',{}).get(side) or {}).get('team_id')
+            if original!=f['teams'][side]['id']:raise ValueError('Identidad/localía distinta o no verificable en el snapshot')
         if f['fixture']['status']['short']!='NS':raise ValueError('No entrenar un análisis prepartido para eventos iniciados')
     teams=sorted({f['teams'][s]['id'] for f in fixtures for s in ('home','away')})
     history_size=max(24,min(60,(120+len(teams)-1)//len(teams)))
