@@ -39,6 +39,11 @@ def _context(f):
         'injuries_queried_at':c['injuries_queried_at'],'errors':c['errors'],'news':c['news'],
         'sides':{s:{'team':v['team'],**v['probable_lineup']} for s,v in c['sides'].items()}}
 
+def pending_fixtures(fixtures, cutoff):
+    """Keep a daily report intact, but fit/project only future NS fixtures."""
+    return [f for f in fixtures if f['fixture']['status']['short']=='NS'
+            and instant(f['fixture']['date'])>instant(cutoff)]
+
 def prepare(data):
     """Fit before the final quote capture; never query bookmakers here."""
     cutoff=datetime.now(timezone.utc).isoformat();a=_api()
@@ -54,10 +59,15 @@ def prepare(data):
     for f in fixtures:
         m=wanted[str(f['fixture']['id'])]
         if instant(m['kickoff_lima'])!=instant(f['fixture']['date']):raise ValueError('Horario modificado: requiere protocolo nuevo')
+    excluded=len(fixtures)
+    fixtures=pending_fixtures(fixtures,cutoff)
+    excluded-=len(fixtures)
+    if not fixtures:raise ValueError('Sin eventos pendientes para el experimento prepartido')
+    for f in fixtures:
+        m=wanted[str(f['fixture']['id'])]
         for side in ('home','away'):
             original=(m.get('squad_context',{}).get('sides',{}).get(side) or {}).get('team_id')
             if original!=f['teams'][side]['id']:raise ValueError('Identidad/localía distinta o no verificable en el snapshot')
-        if f['fixture']['status']['short']!='NS':raise ValueError('No entrenar un análisis prepartido para eventos iniciados')
     teams=sorted({f['teams'][s]['id'] for f in fixtures for s in ('home','away')})
     history_size=max(24,min(60,(120+len(teams)-1)//len(teams)))
     estimate=(history_size+1)*len(teams)+16*len(fixtures)
@@ -71,6 +81,7 @@ def prepare(data):
     artifact=train(records,cutoff)
     artifact['fixtures']={str(f['fixture']['id']):{'home_id':f['teams']['home']['id'],'away_id':f['teams']['away']['id'],'league_id':f['league']['id']} for f in fixtures}
     artifact['audit']['excluded_lineup_coverage']=len(raw)-len(records)
+    artifact['audit']['excluded_started_or_non_pending']=excluded
     encoded=json.dumps(records,sort_keys=True,separators=(',',':'))
     digest=hashlib.sha256(encoded.encode()).hexdigest()
     artifact['audit']['dataset_sha256']=digest
@@ -81,7 +92,8 @@ def prepare(data):
     data['xi_model_private']=str(model_path)
     data['xi_experiment_audit']=artifact['audit']
     with ProcessPoolExecutor(max_workers=4) as pool:contexts=dict(pool.map(_context,fixtures))
-    for m in data['results']:m['lineup_scenarios']=contexts[str(m['match_id'])]
+    for m in data['results']:
+        if str(m['match_id']) in contexts:m['lineup_scenarios']=contexts[str(m['match_id'])]
     data['xi_experiment_enabled']=True
     return attach(data)
 

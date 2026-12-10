@@ -74,4 +74,14 @@ class XiTests(unittest.TestCase):
         r=apply_policy(d)['results'][0]
         self.assertEqual(r['recommended_pick']['probability'],.8)
 
+class DailyFixtureScopeTests(unittest.TestCase):
+    def test_pending_scope_excludes_started_and_past_ns_without_mutation(self):
+        from services.xi_experiment import pending_fixtures
+        rows=[{'fixture':{'id':i,'status':{'short':state},'date':when}} for i,state,when in
+              [(1,'NS','2026-12-10T18:00:00Z'),(2,'1H','2026-12-10T15:30:00Z'),
+               (3,'FT','2026-12-10T12:00:00Z'),(4,'NS','2026-12-10T15:00:00Z')]]
+        original=copy.deepcopy(rows)
+        self.assertEqual([f['fixture']['id'] for f in pending_fixtures(rows,'2026-12-10T16:00:00Z')],[1])
+        self.assertEqual(rows,original)
+
 if __name__=='__main__':unittest.main()
