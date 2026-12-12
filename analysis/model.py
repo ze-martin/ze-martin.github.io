@@ -136,6 +136,10 @@ class PoissonModel:
             p = math.exp(-lam)
             probabilities[f'CLEAN_SHEET:{side}_YES'] = p
             probabilities[f'CLEAN_SHEET:{side}_NO'] = 1 - p
+        from analysis.market_extensions import score_extension_probabilities
+        grid=[(h,a,poisson_probability(h,home_xg)*poisson_probability(a,away_xg)) for h in range(bound+1) for a in range(bound+1)]
+        extension,self.extension_payoffs=score_extension_probabilities(grid)
+        probabilities.update(extension)
         return probabilities
 
     def advanced_market_probabilities(self, match: dict[str, Any]) -> dict[str, float]:
@@ -148,6 +152,8 @@ class PoissonModel:
         first_half_away = context.get("first_half_goals", {}).get("away", {})
 
         probabilities: dict[str, float] = {}
+        from analysis.market_extensions import temporal_probabilities
+        probabilities.update(temporal_probabilities(context))
         probabilities.update(self._metric_over_under_market("CORNERS_TOTALS", self._expected_total(home.get("corners_for"), away.get("corners_for"), home_def.get("corners_against"), away_def.get("corners_against")), [7.5, 8.5, 9.5, 10.5, 11.5]))
         probabilities.update(self._metric_over_under_market("CORNERS_HOME", self._expected_side(home.get("corners_for"), away_def.get("corners_against")), [3.5, 4.5, 5.5, 6.5]))
         probabilities.update(self._metric_over_under_market("CORNERS_AWAY", self._expected_side(away.get("corners_for"), home_def.get("corners_against")), [3.5, 4.5, 5.5, 6.5]))

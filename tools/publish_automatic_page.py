@@ -9,6 +9,10 @@ import re
 
 ROOT = Path(__file__).resolve().parents[1]
 MATCH_CARD_PUBLIC_FILES = {
+    'analysis/market_extensions.py','analysis/player_experiment.py','analysis/model.py','analysis/settlement.py',
+    'analysis/evaluator.py',
+    'tools/recover_prepared_review.py',
+    'services/player_markets.py','tools/enrich_protocol_with_betano.py','tools/test_market_extensions.py','docs/MERCADOS_AMPLIADOS_20261211.md',
     'tools/import_betano_bridge.py','tools/test_betano_bridge.py','tools/finish_restricted_protocol.py',
     'tools/publish_automatic_page.py','docs/MODELO_XI_EXPERIMENTAL_20261207.md',
     'analysis/xi_model.py','services/xi_experiment.py','tools/xi_view.py','tools/test_xi_model.py','requirements-xi.txt',

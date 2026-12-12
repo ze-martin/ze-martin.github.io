@@ -19,6 +19,9 @@ def offered(market):
 
 def reasons(market, sample, eligible=True):
     why = []
+    from analysis.market_extensions import FAMILIES
+    if market.get('key','').split(':')[0] in FAMILIES:
+        why.append('Familia nueva exploratoria: sin validación temporal propia; no principal ni alternativa operativa')
     if not eligible:
         why.append('Partido iniciado o no elegible para prepartido')
     if sample < MIN_SAMPLE:
@@ -62,8 +65,11 @@ def apply_policy(data):
         previews = []
         for market in match.get('all_markets', []):
             family = market.get('key','').split(':')[0]
-            advanced_family = 'FIRST_HALF_TOTALS' if family=='FIRST_HALF_TOTALS' else next((f for f in ['CORNERS','SHOTS','CARDS'] if family.startswith(f)), None)
+            advanced_family = 'TEMPORAL' if family in {'TEAM_BOTH_HALVES','GOAL_EACH_HALF','BTTS_EACH_HALF'} else 'FIRST_HALF_TOTALS' if family=='FIRST_HALF_TOTALS' else next((f for f in ['CORNERS','SHOTS','CARDS'] if family.startswith(f)), None)
             market_sample = min(sample, (match.get('model_audit') or {}).get('advanced_sample_min',{}).get(advanced_family,0)) if advanced_family else sample
+            if advanced_family=='TEMPORAL':
+                pairs=(match.get('model_audit') or {}).get('temporal_pair_samples',{})
+                market_sample=min(pairs.get('home',0),pairs.get('away',0))
             base_reasons = reasons(market, market_sample, eligible)
             market['selection_reasons'] = base_reasons+match['context_assessment']['reasons']
             market['model_preview_role'] = None
@@ -125,6 +131,19 @@ def apply_policy(data):
 
 def compatible_keys(keys):
     """Alternatives are not a joint-price bet. Remove nesting/opposites too."""
+    from analysis.market_extensions import asian_parts
+    canonical=[]
+    for key in keys:
+        if key.startswith('ASIAN_HANDICAP:'):
+            side,line=asian_parts(key)
+            if line==0:key='DRAW_NO_BET:'+side
+            elif line==.5:key='DOUBLE_CHANCE:'+('1X' if side=='HOME' else 'X2')
+            elif line==-.5:key='1X2:'+side
+        canonical.append(key)
+    keys=canonical
+    if len(set(keys))!=len(keys):return False
+    if 'BTTS_OR_OVER25:YES' in keys and any(k in keys for k in ('BTTS:YES','TOTALS:OVER_2_5','BTTS_AND_OVER25:YES')):return False
+    if 'BTTS_AND_OVER25:YES' in keys and any(k in keys for k in ('BTTS:YES','TOTALS:OVER_1_5','TOTALS:OVER_2_5')):return False
     families = [key.split(':')[0] for key in keys]
     if len(set(families)) != len(families):
         return False

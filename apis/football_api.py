@@ -320,6 +320,11 @@ class FootballAPI:
                     odd = self._float(str(value.get('odd','')))
                     if selection in mapping and odd and odd > 1:
                         markets['WIN_BTTS:' + mapping[selection]] = odd
+            elif name=='total goals/both teams to score':
+                for value in values:
+                    if str(value.get('value','')).strip().lower()!='o/yes 2.5':continue
+                    odd=self._float(str(value.get('odd','')))
+                    if odd and math.isfinite(odd) and odd>1:markets['BTTS_AND_OVER25:YES']=odd
             elif name in {"goals over/under first half", "goals over/under - first half", "goals over/under (1st half)", "goals over/under 1st half"}:
                 self._parse_over_under_markets(markets, values, "FIRST_HALF_TOTALS")
             elif name in {"goals over/under", "goals over under", "over/under", "total goals"}:
@@ -344,6 +349,7 @@ class FootballAPI:
                 self._parse_over_under_markets(markets, values, "SHOTS_ON_TARGET_TOTAL")
             elif name in {"shots over/under", "shots over under"}:
                 self._parse_over_under_markets(markets, values, "SHOTS_TOTAL")
+        markets={k:v for k,v in markets.items() if isinstance(v,(int,float)) and not isinstance(v,bool) and math.isfinite(v) and v>1}
         return {"bookmaker": bookmaker.get("name", "API-Football"), "markets": markets} if markets else None
 
     def _parse_match_winner_markets(self, markets: dict[str, float], values: list[dict[str, Any]]) -> None:
@@ -671,6 +677,7 @@ class FootballAPI:
 
     def _first_half_goal_profile(self, fixtures: list[dict[str, Any]], team_id: int | str | None) -> dict[str, Any]:
         goals_for = goals_against = total_goals = over_0_5 = over_1_5 = samples = 0
+        paired=[]
         for item in fixtures:
             teams = item.get("teams", {})
             halftime = item.get("score", {}).get("halftime", {})
@@ -681,6 +688,10 @@ class FootballAPI:
             is_home = teams.get("home", {}).get("id") == team_id
             own_goals = int(home_goals if is_home else away_goals)
             opp_goals = int(away_goals if is_home else home_goals)
+            full=item.get('score',{}).get('fulltime',{})
+            ft_own=full.get('home' if is_home else 'away');ft_opp=full.get('away' if is_home else 'home')
+            if ft_own is not None and ft_opp is not None and ft_own>=own_goals and ft_opp>=opp_goals:
+                paired.append((own_goals,opp_goals,ft_own-own_goals,ft_opp-opp_goals))
             match_total = int(home_goals) + int(away_goals)
             samples += 1
             goals_for += own_goals
@@ -690,6 +701,8 @@ class FootballAPI:
             over_1_5 += int(match_total > 1.5)
         return {
             "samples": samples,
+            'paired_samples':len(paired),
+            **{name:sum(r[i] for r in paired)/len(paired) if paired else None for i,name in enumerate(('first_paired_for_avg','first_paired_against_avg','second_paired_for_avg','second_paired_against_avg'))},
             "goals_for_avg": round(goals_for / samples, 3) if samples else None,
             "goals_against_avg": round(goals_against / samples, 3) if samples else None,
             "match_total_avg": round(total_goals / samples, 3) if samples else None,

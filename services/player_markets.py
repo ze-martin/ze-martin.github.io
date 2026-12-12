@@ -3,7 +3,8 @@ import math
 import re
 import unicodedata
 from collections import defaultdict
-from datetime import datetime
+from datetime import datetime,timezone
+from urllib.parse import urlencode
 
 
 def norm(name):
@@ -32,6 +33,8 @@ def enrich_availability(api, fixture_id, options):
             item=reported.get(p['player_id'])
             note=('API reporta '+str(item.get('type',''))+': '+str(item.get('reason',''))) if item else 'Sin incidencia reportada; no confirma disponibilidad'
             p['availability_note']=note
+            if item and item.get('type')=='Missing Fixture' and p.get('player_forecast'):
+                p['player_forecast'].update(status='No calculada',reason='API reporta ausencia para este encuentro; no se propone exposición futura',probabilities={})
             p['status']=p['status'].split(' · Disponibilidad:')[0]+' · Disponibilidad: '+note
     except Exception:
         for p in options:
@@ -50,8 +53,21 @@ def deduplicate_quotes(options):
     return options
 
 
+def fixture_player_history(api,fixture_id,team_id,fixture=None):
+    # Reuse valid historical per-team caches created before the batched endpoint.
+    # Missing/empty caches must not be treated as proof of absent coverage.
+    if fixture and hasattr(api,'allow_final_history_cache'):
+        api.allow_final_history_cache(fixture)
+    if getattr(api,'cache_enabled',False):
+        query=urlencode({'fixture':fixture_id,'team':team_id})
+        cached=api._read_disk_cache('fixtures/players',query,'fixtures/players?'+query)
+        if cached and not cached.get('errors') and any(r.get('team',{}).get('id')==team_id and r.get('players') for r in cached.get('response',[])):
+            return cached
+    return api._api_get('fixtures/players',{'fixture':fixture_id})
+
+
 def build_player_options(api, fixture):
-    cutoff=datetime.fromisoformat(fixture['fixture']['date'].replace('Z','+00:00'))
+    cutoff=min(datetime.fromisoformat(fixture['fixture']['date'].replace('Z','+00:00')),datetime.now(timezone.utc))
     histories=defaultdict(list);names={};teams={};warnings=[]
     starters=set();lineup_available=False
     try:
@@ -63,11 +79,11 @@ def build_player_options(api, fixture):
     for side in ['home','away']:
         team=fixture['teams'][side]
         try:
-            payload=api._api_get('fixtures',{'team':team['id'],'last':10,'status':'FT'})
-            recent=[f for f in payload.get('response',[]) if datetime.fromisoformat(f['fixture']['date'].replace('Z','+00:00'))<cutoff]
-            recent=sorted(recent,key=lambda f:f['fixture']['date'],reverse=True)[:6]
+            payload=api._api_get('fixtures',{'team':team['id'],'last':20,'status':'FT'})
+            recent=[f for f in payload.get('response',[]) if (cutoff-datetime.fromisoformat(f['fixture']['date'].replace('Z','+00:00'))).total_seconds()>=10800]
+            recent=sorted(recent,key=lambda f:f['fixture']['date'],reverse=True)[:12]
             for f in recent:
-                payload=api._api_get('fixtures/players',{'fixture':f['fixture']['id'],'team':team['id']})
+                payload=fixture_player_history(api,f['fixture']['id'],team['id'],f)
                 if payload.get('errors'):warnings.append(str(payload['errors'])[:160])
                 for teamrow in payload.get('response',[]):
                     if teamrow.get('team',{}).get('id') != team['id']:continue
@@ -81,7 +97,8 @@ def build_player_options(api, fixture):
                             'assists':stats.get('goals',{}).get('assists'),
                             'shots':stats.get('shots',{}).get('total'),'on_target':stats.get('shots',{}).get('on'),
                             'yellow':stats.get('cards',{}).get('yellow'),'key_passes':stats.get('passes',{}).get('key'),
-                            'starter':stats.get('games',{}).get('substitute') is False})
+                            'position':stats.get('games',{}).get('position'),
+                            'starter':None})
         except Exception as exc:warnings.append(team['name']+': '+str(exc)[:140])
     players=[{'id':pid,'name':name} for pid,name in names.items()]
     scorer_quotes=defaultdict(list);raw_quotes=[]
@@ -98,7 +115,9 @@ def build_player_options(api, fixture):
                         try:odd=float(value['odd'])
                         except (KeyError,TypeError,ValueError):continue
                         if player and 1<odd<100 and math.isfinite(odd):
-                            scorer_quotes[player['id']].append({'bookmaker':book['name'],'odds':odd,'market':title,'label':value['value']})
+                            scorer_quotes[player['id']].append({'bookmaker':book['name'],'odds':odd,'market':title,'label':value['value'],
+                                'queried_at':datetime.now(timezone.utc).isoformat(),'provider_updated_at':block.get('update'),
+                                'status':'Cuota observada: verificar ambos relojes y reglas; sin EV ni recomendación de jugador'})
     except Exception as exc:warnings.append('Cuotas individuales no disponibles: '+str(exc)[:100])
     options=[]
     for pid,history in histories.items():
@@ -112,7 +131,7 @@ def build_player_options(api, fixture):
             observed_minutes=sum(h['minutes'] for h in observed)
             if not observed or not observed_minutes:continue
             total=sum(h[metric] for h in observed);rate=total*90/observed_minutes
-            if total==0:continue
+            if total==0 and metric not in {'goals','on_target'}:continue
             # Scenarios, not a calibrated unconditional forecast or an EV.
             def tail(lam):
                 return max(0.0,min(1.0,1-sum(math.exp(-lam)*lam**k/math.factorial(k) for k in range(threshold))))
@@ -121,14 +140,24 @@ def build_player_options(api, fixture):
             options.append({'player_id':pid,'player':names[pid],'team':teams[pid],'market':label,'metric':metric,
                 'appearances':games,'minutes':minutes,'observed_games':len(observed),'observed_minutes':observed_minutes,
                 'total':total,'last3':sum(h[metric] for h in history[:3]) if all(h[metric] is not None for h in history[:3]) else None,'per90':round(rate,3),
-                'start_rate':sum(h['starter'] for h in history)/games,'starter_confirmed':pid in starters if lineup_available else None,
+                'start_rate':None,'starter_confirmed':pid in starters if lineup_available else None,
                 'p_if_60_minutes':round(p60,4),'p_if_90_minutes':round(p90,4),'api_quotes':quotes,'odds_betano':None,
                 'role':'Observación de jugador; no incluido en aciertos principales',
                 'sample_sufficient':len(observed)>=5 and observed_minutes>=300,
                 'status':'Requiere validación fuera de muestra, minutos previstos y reglas de la casa',
                 'history':history})
+            if metric in {'goals','on_target'}:
+                from analysis.player_experiment import project
+                position=history[0].get('position');peers=[]
+                if position:
+                    for other,records in histories.items():
+                        if other==pid or teams.get(other)!=teams.get(pid) or records[0].get('position')!=position:continue
+                        rr=[r for r in records if r.get(metric) is not None]
+                        exposure=sum(r['minutes'] for r in rr)
+                        if len(rr)>=8 and exposure>=600:peers.append((sum(r[metric] for r in rr),exposure))
+                options[-1]['player_forecast']=project(history,metric,peers,threshold)
     options.sort(key=lambda x:(bool(x['api_quotes']),x['sample_sufficient'],x['last3'] or 0,x['per90']),reverse=True)
     enrich_availability(api,fixture['fixture']['id'],options)
     deduplicate_quotes(options)
     return {'options':options,'warnings':warnings,'lineups_confirmed':lineup_available,
-            'method':'Últimos 6 partidos terminados antes del encuentro; Poisson condicional a 60/90 minutos, no calibrado. Racha descriptiva, no garantía.'}
+            'method':'Hasta 12 partidos previos; observaciones Poisson de 60/90 minutos y experimento Gamma-Poisson de exposición 30/60/75/90 con prior de posición cuando hay cobertura. Sin validación temporal ni EV de jugador. Racha descriptiva, no garantía.'}

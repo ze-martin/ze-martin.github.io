@@ -269,6 +269,7 @@ def build_rows(data: dict) -> tuple[list[dict], list[dict], dict[str, list[dict]
         )
 
         for market in markets:
+            from analysis.market_extensions import label as extension_label
             api_odds = numeric(market, "odds_api", "odds")
             api_ev = numeric(market, "ev_api", "ev")
             rows.append(
@@ -281,9 +282,14 @@ def build_rows(data: dict) -> tuple[list[dict], list[dict], dict[str, list[dict]
                     "competicion": result.get('league_api_name') or result.get('league') or '',
                     "pais": result.get('league_country') or '',
                     "bookmaker_betano": market.get("bookmaker_betano") or ("Betano" if market.get("odds_betano") is not None else ""),
-                    "pick": clean(market.get("market")),
+                    "pick": extension_label(market['key']) or clean(market.get("market")),
                     "market_original": market.get("market") or "",
                     "key": market.get("key") or "",
+                    "mercado_extension_version":market.get('market_extension_version',''),
+                    "liquidacion_probabilidades":json.dumps(market.get('outcome_probabilities'),ensure_ascii=False) if market.get('outcome_probabilities') else '',
+                    "equivalente_a":market.get('equivalent_market') or '',
+                    "definicion_probabilidad":market.get('probability_definition') or '',
+                    "validacion_mercado":market.get('market_validation') or '',
                     "rol_seleccion": market.get('selection_role') or 'Solo análisis',
                     "rol_modelo_preliminar": market.get('model_preview_role') or '',
                     "xi_prob_num":xi.get('probability','') if xi.get('market_key')==market.get('key') else '',
@@ -361,6 +367,7 @@ def write_csv(rows: list[dict], path: Path) -> None:
         "pick",
         "market_original",
         "key",
+        "mercado_extension_version","liquidacion_probabilidades","equivalente_a","definicion_probabilidad","validacion_mercado",
         "rol_seleccion",
         "rol_modelo_preliminar",
         "xi_prob_num","xi_estado","xi_motivo","xi_modelo","xi_corte_entrenamiento",
@@ -424,7 +431,7 @@ def write_csv(rows: list[dict], path: Path) -> None:
 
 def write_player_csv(data, path):
     fields=['fecha','partido','jugador','mercado','apariciones','minutos','ultimas_3_apariciones','por_90',
-            'p_si_juega_60','p_si_juega_90','bookmaker_api','cuota_api','cuota_betano','titular_confirmado','muestra_suficiente','estado']
+            'p_si_juega_60','p_si_juega_90','bookmaker_api','cuota_api','cuota_betano','titular_confirmado','muestra_suficiente','estado','experimento_jugador']
     with path.open('w',encoding='utf-8-sig',newline='') as f:
         writer=csv.DictWriter(f,fieldnames=fields);writer.writeheader()
         for match in data.get('results',[]):
@@ -432,7 +439,7 @@ def write_player_csv(data, path):
                 for quote in p.get('api_quotes') or [{}]:
                     writer.writerow(dict(zip(fields,[match.get('date_lima'),match['match'],p['player'],p['market'],
                         p['appearances'],p['minutes'],p['last3'],p['per90'],p['p_if_60_minutes'],p['p_if_90_minutes'],
-                        quote.get('bookmaker'),quote.get('odds'),None,p['starter_confirmed'],p['sample_sufficient'],p['status']])))
+                        quote.get('bookmaker'),quote.get('odds'),None,p['starter_confirmed'],p['sample_sufficient'],p['status'],json.dumps(p.get('player_forecast'),ensure_ascii=False) if p.get('player_forecast') else ''])))
 
 
 def ev_class(row: dict) -> str:
@@ -519,11 +526,12 @@ def write_html(rows: list[dict], summary: list[dict], data: dict, src: Path, tit
     player_rows = []
     for match in data.get('results', []):
         for player in (match.get('player_analysis') or {}).get('options', []):
+            from analysis.player_experiment import describe
             quotes = '; '.join(f"{q['bookmaker']}: {q['odds']:.2f}" for q in player.get('api_quotes', [])) or 'Sin cuota equivalente'
             values = [match['match'],player['player'],player['market'],player['appearances'],player['minutes'],
                       player['last3'],player['per90'],f"60 min: {pct(player['p_if_60_minutes'])} / 90 min: {pct(player['p_if_90_minutes'])}",
                       quotes,'Sí' if player['starter_confirmed'] is True else 'No' if player['starter_confirmed'] is False else 'No confirmada',
-                      'Suficiente para observar' if player['sample_sufficient'] else 'Muestra pequeña',player['status']]
+                      'Suficiente para observar' if player['sample_sufficient'] else 'Muestra pequeña',player['status']+' '+describe(player.get('player_forecast'))]
             player_rows.append('<tr>'+''.join('<td>'+html.escape(str(v))+'</td>' for v in values)+'</tr>')
     players_html = ''.join(player_rows) or '<tr><td colspan="12">Sin datos individuales en este informe. No se inventan estadísticas ni cuotas.</td></tr>'
     excluded_notes = "".join(
@@ -582,6 +590,8 @@ def write_html(rows: list[dict], summary: list[dict], data: dict, src: Path, tit
     context_html='<section class="card panel" data-view="auditoria" hidden><h2>Alineaciones, bajas y rotaciones</h2><p>Sin once confirmado o con rotación importante no se elige principal ni alternativas. Cuatro cambios es una guarda provisional, no una reducción porcentual calibrada. Noticias no verificadas no significa que no existan novedades.</p><div class="tablewrap"><table><thead><tr><th>Partido</th><th>Contexto</th><th>Consulta UTC original</th><th>Local</th><th>Visitante</th><th>Motivos y avisos</th><th>Modelo</th></tr></thead><tbody>'+''.join(context_rows)+'</tbody></table></div></section>'
     from tools.xi_view import audit_html
     context_html+=audit_html(data)
+    from analysis.market_extensions import report_audit_html
+    if any(m.get('market_extension_version') for m in data.get('results',[])):context_html+=report_audit_html(data)
     combo = build_combo_rows(rows)
     combo_rows = "\n".join(
         "<tr>"
@@ -733,7 +743,7 @@ th{{position:sticky;top:0;background:#18233a;z-index:2;color:#cfe0ff;cursor:poin
       <div class="kpi"><span class="small">Con cuota API-Football</span><b>{sum(1 for row in rows if row["cuota_api"])}</b></div>
       <div class="kpi"><span class="small">Con cuota Betano</span><b>{sum(1 for row in rows if row["cuota_betano"])}</b></div>
     </div>
-    <p class="small"><span class="badge">Nota</span> API-Football puede devolver distintos bookmakers; la columna <b>Book API-Football</b> muestra la casa real disponible para cada mercado. <b>Cuota justa</b> es 1/probabilidad del modelo. Betano se scrapea en vivo desde betano.pe y puede cambiar.</p>
+    <p class="small"><span class="badge">Nota</span> API-Football puede devolver distintos bookmakers; la columna <b>Book API-Football</b> muestra la casa real disponible para cada mercado. <b>Cuota justa</b> es 1/probabilidad en mercados binarios; con devoluciones o medias liquidaciones usa el pago esperado. Betano muestra capturas al corte, no cuotas actualizadas al abrir esta página; consulta sus horas y vigencia.</p>
     <div class="tablewrap" style="max-height:none;margin-top:14px">
       <table id="summary">
         <thead><tr><th>Hora</th><th>Partido</th><th>Pick principal</th><th>Contexto de plantilla</th><th>U recomendadas · plan</th><th>Prob. modelo</th><th>Prob. pick con XI — experimental</th><th>XI vs habitual · L / V</th><th>Cuota justa</th><th>Cuota API-Football</th><th>EV API-Football</th><th>Cuota Betano</th><th>EV Betano</th><th>Score</th><th>Perfil</th><th>Cobertura Betano</th><th>Mercados</th><th>Con API-Football</th><th>Con Betano</th><th>EV+ API-Football</th><th>EV+ Betano</th></tr></thead>
@@ -770,7 +780,7 @@ th{{position:sticky;top:0;background:#18233a;z-index:2;color:#cfe0ff;cursor:poin
     <div class="controls">
       <div><label>Buscar</label><input id="q" placeholder="Ej: corners, goles +1.5, Argentina"></div>
       <div><label>Partido</label><select id="match"><option value="">Todos</option>{options}</select></div>
-      <div><label>Filtro</label><select id="filter"><option value="all">Todos</option><option value="evpos">EV positivo en alguna casa</option><option value="api">Con cuota API-Football</option><option value="betano">Con cuota Betano</option><option value="no_betano">Sin cuota Betano</option><option value="seguro">Perfil Seguro</option><option value="valor">Perfil Valor</option></select></div>
+      <div><label>Filtro</label><select id="filter"><option value="all">Todos</option><option value="evpos">EV positivo en alguna casa</option><option value="api">Con cuota API-Football</option><option value="betano">Con cuota Betano</option><option value="no_betano">Sin cuota Betano</option><option value="seguro">Con etiqueta principal</option><option value="valor">Valor estimado</option></select></div>
       <div><label>Acción</label><button onclick="resetFilters()">Limpiar filtros</button></div>
     </div>
     <p class="small"><span class="badge">Tip</span> Click en encabezados para ordenar. Verde = EV positivo en API-Football o Betano.</p>
@@ -788,13 +798,14 @@ const q=document.getElementById('q');
 const match=document.getElementById('match');
 const filter=document.getElementById('filter');
 const rows=Array.from(document.querySelectorAll('#markets tbody tr'));
+const rowSearchText=new Map(rows.map(tr=>[tr,tr.textContent.toLowerCase()]));
 function pos(v){{const n=parseFloat(v||'-999');return !Number.isNaN(n)&&n>0;}}
 function applyFilters(){{
   const term=q.value.toLowerCase().trim();
   const m=match.value;
   const f=filter.value;
   for(const tr of rows){{
-    const txt=tr.innerText.toLowerCase();
+    const txt=rowSearchText.get(tr)||'';
     let ok=(!term||txt.includes(term))&&(!m||tr.dataset.match===m);
     if(f==='evpos') ok=ok&&(pos(tr.dataset.evApi)||pos(tr.dataset.evBetano));
     if(f==='api') ok=ok&&tr.dataset.api==='1';

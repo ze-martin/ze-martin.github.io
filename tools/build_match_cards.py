@@ -17,6 +17,9 @@ PUBLIC_FILES = ['fichas.html', 'outputs/match_cards.json']
 
 
 def market_label(key, fallback):
+    from analysis.market_extensions import label
+    extended=label(key)
+    if extended:return extended
     family, _, selection = str(key).partition(':')
     names = {'DOUBLE_CHANCE': 'Doble oportunidad', '1X2':'Resultado', 'BTTS':'Ambos anotan',
              'TOTALS':'Goles totales', 'FIRST_HALF_TOTALS':'Goles del primer tiempo',
@@ -81,7 +84,7 @@ def odds_projection(data, match):
         result.append({k:m.get(k) for k in ['key','market','probability','fair_odds','odds_api','ev_api',
             'bookmaker_api','api_provider_updated_at','api_queried_at','odds_betano','ev_betano',
             'betano_observed_at','betano_source_url','betano_provenance','sample_min','calibration_status',
-            'selection_role','model_preview_role','selection_reasons','value_warning'] } | {
+            'selection_role','model_preview_role','selection_reasons','value_warning','outcome_probabilities','equivalent_market','probability_definition','market_validation'] } | {
             'api_observed': a.get('cuota_observada'), 'api_book_observed':a.get('casa'),
             'api_updated_observed':a.get('actualizacion_proveedor'), 'api_query_observed':a.get('consulta'),
             'api_state':a.get('estado'), 'market':market_label(m['key'],m.get('market'))})
@@ -92,7 +95,7 @@ def player_projection(match):
     analysis = match.get('player_analysis') or {}
     options = analysis.get('options', []) if isinstance(analysis, dict) else []
     return [{k:p.get(k) for k in ['player','team','market','metric','observed_games','observed_minutes',
-        'total','last3','per90','starter_confirmed','role','sample_sufficient','availability_note']} for p in options]
+        'total','last3','per90','starter_confirmed','role','sample_sufficient','availability_note','player_forecast']} for p in options]
 
 
 def build(sources, enrich=False, refresh_status=False):

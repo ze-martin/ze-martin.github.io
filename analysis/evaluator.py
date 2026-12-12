@@ -36,6 +36,8 @@ def find_value_bets(
     bookmaker = odds.get("bookmaker", "unknown")
     markets = odds.get("markets", {})
     for key, probability in probabilities.items():
+        from analysis.market_extensions import FAMILIES
+        if key.split(':')[0] in FAMILIES:continue
         offered_odds = markets.get(key)
         if offered_odds is None:
             continue

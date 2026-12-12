@@ -38,8 +38,10 @@ def compact_public_report(report):
     match_fields+=('model_preview_pick','model_preview_alternatives','model_preview_notice','published_pick_reference','unit_recommendation','lineup_scenarios','xi_prediction')
     market_fields=('key','selection_role','probability','bookmaker_api','odds_api','odds','ev_api','ev',
                    'odds_betano','ev_betano','selection_reasons')
+    market_fields+=('market','outcome_probabilities','equivalent_market','market_validation','market_extension_version','probability_definition')
     player_fields=('player','market','metric','appearances','minutes','last3','per90','p_if_60_minutes',
                    'p_if_90_minutes','api_quotes','starter_confirmed','sample_sufficient','availability_note','status')
+    player_fields+=('player_forecast',)
     matches=[]
     for match in report.get('results',[]):
         public={k:match[k] for k in match_fields if k in match}
@@ -195,7 +197,8 @@ def run(source, day, prepare_only=False):
             odds=(current.get('markets') or {}).get(row['key'])
             if not match['pre_match_eligible']: odds=None
             row['odds']=odds
-            row['ev']=(1-row.get('push_probability',0))*(row['probability']*odds-1) if odds else None
+            from analysis.market_extensions import market_ev
+            row['ev']=market_ev(row,odds) if odds else None
             row['bookmaker']=match['bookmaker']
             row['api_provider_updated_at']=current.get('provider_updated_at')
             row['api_queried_at']=current.get('queried_at')
@@ -332,6 +335,11 @@ def finish_review(data,source,target,day,presentation_only=False):
     files+=['tools/import_betano_bridge.py','tools/test_betano_bridge.py','tools/finish_restricted_protocol.py']
     files+=['docs/MODELO_XI_EXPERIMENTAL_20261207.md']
     files+=['tools/publish_automatic_page.py']
+    files+=['analysis/market_extensions.py','analysis/player_experiment.py','analysis/model.py','analysis/settlement.py',
+            'analysis/evaluator.py',
+            'tools/recover_prepared_review.py',
+            'services/player_markets.py','tools/enrich_protocol_with_betano.py','tools/test_market_extensions.py',
+            'apis/football_api.py','tools/generate_protocol_probabilities.py','docs/MERCADOS_AMPLIADOS_20261211.md']
     if data.get('unit_recommendations_enabled'):
         files+=['analysis/units.py','analysis/policy.py','db/performance_store.py',
                 'tools/export_protocol_html.py','tools/test_unit_recommendations.py',

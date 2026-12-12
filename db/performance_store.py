@@ -53,6 +53,14 @@ class PerformanceStore:
               snapshot_id TEXT NOT NULL, fixture_id TEXT NOT NULL, model_version TEXT NOT NULL,
               market_key TEXT, probability REAL, original_probability REAL, computed_at TEXT NOT NULL,
               payload TEXT NOT NULL, PRIMARY KEY(snapshot_id,fixture_id));
+            CREATE TABLE IF NOT EXISTS exploratory_prediction (
+                snapshot_id TEXT NOT NULL, fixture_id TEXT NOT NULL, prediction_key TEXT NOT NULL,
+                kind TEXT NOT NULL, version TEXT NOT NULL, payload TEXT NOT NULL,
+                PRIMARY KEY(snapshot_id,fixture_id,prediction_key));
+            CREATE TRIGGER IF NOT EXISTS immutable_exploratory_update BEFORE UPDATE ON exploratory_prediction
+                BEGIN SELECT RAISE(ABORT,'Exploratory predictions are immutable'); END;
+            CREATE TRIGGER IF NOT EXISTS immutable_exploratory_delete BEFORE DELETE ON exploratory_prediction
+                BEGIN SELECT RAISE(ABORT,'Exploratory predictions are immutable'); END;
             CREATE TRIGGER IF NOT EXISTS immutable_xi_update BEFORE UPDATE ON experimental_xi_prediction
               BEGIN SELECT RAISE(ABORT,'Experimental XI predictions are immutable'); END;
             CREATE TRIGGER IF NOT EXISTS immutable_xi_delete BEFORE DELETE ON experimental_xi_prediction
@@ -105,6 +113,7 @@ class PerformanceStore:
                               (pid, sid, str(match['match_id']), match['match'], match.get('kickoff_lima'), role, key,
                                market.get('probability'), json.dumps(quotes), match.get('league'), market.get('sample_min')))
         if data.get('xi_experiment_enabled'):self.freeze_xi(data,sid)
+        if any(m.get('market_extension_version') for m in data.get('results',[])):self.freeze_exploratory(data,sid)
         return sid
 
     def freeze_xi(self,data,snapshot_id=None):
@@ -117,6 +126,21 @@ class PerformanceStore:
                           (sid,str(m['match_id']),x['version'],x.get('market_key'),x.get('probability'),
                            x.get('original_probability'),x['computed_at'],json.dumps(x,ensure_ascii=False)))
         return sid
+
+    def freeze_exploratory(self,data,sid):
+        from analysis.market_extensions import FAMILIES,VERSION
+        with self.connect() as c:
+            for match in data.get('results',[]):
+                for row in match.get('all_markets',[]):
+                    if row['key'].split(':')[0] not in FAMILIES:continue
+                    c.execute('INSERT OR IGNORE INTO exploratory_prediction VALUES (?,?,?,?,?,?)',
+                              (sid,str(match['match_id']),row['key'],'market',VERSION,json.dumps(row,ensure_ascii=False)))
+                for row in (match.get('player_analysis') or {}).get('options',[]):
+                    x=row.get('player_forecast')
+                    if not x:continue
+                    key='PLAYER:'+str(row['player_id'])+':'+row['market']
+                    c.execute('INSERT OR IGNORE INTO exploratory_prediction VALUES (?,?,?,?,?,?)',
+                              (sid,str(match['match_id']),key,'player',x['version'],json.dumps(row,ensure_ascii=False)))
 
     def pending(self):
         with self.connect() as c:

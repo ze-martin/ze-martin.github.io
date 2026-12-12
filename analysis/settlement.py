@@ -12,6 +12,20 @@ def grade(key, fixture, statistics=None):
     if h is None or a is None:
         return None
     family, selection = key.split(':', 1)
+    if family=='ASIAN_HANDICAP':
+        from analysis.market_extensions import asian_parts,asian_grade
+        side,line=asian_parts(key)
+        return asian_grade(h-a if side=='HOME' else a-h,line)
+    if family in {'BTTS_OR_OVER25','BTTS_AND_OVER25'}:
+        yes=((h>0 and a>0) or h+a>=3) if family=='BTTS_OR_OVER25' else h>0 and a>0 and h+a>=3
+        return 'won' if yes==(selection=='YES') else 'lost'
+    if family in {'TEAM_BOTH_HALVES','GOAL_EACH_HALF','BTTS_EACH_HALF'}:
+        ht=score.get('halftime') or {};hh,ha=ht.get('home'),ht.get('away')
+        if hh is None or ha is None or hh>h or ha>a:return None
+        if family=='TEAM_BOTH_HALVES':yes=(hh>0 and h-hh>0) if selection.startswith('HOME') else (ha>0 and a-ha>0)
+        elif family=='GOAL_EACH_HALF':yes=hh+ha>0 and h+a-hh-ha>0
+        else:yes=hh>0 and ha>0 and h-hh>0 and a-ha>0
+        return 'won' if yes==selection.endswith('YES') else 'lost'
     if family == 'DOUBLE_CHANCE':
         win = {'1X': h >= a, 'X2': h <= a, '12': h != a}.get(selection)
     elif family == '1X2':
@@ -66,4 +80,4 @@ def grade(key, fixture, statistics=None):
 def profit(outcome, odds, stake=1.0):
     if not math.isfinite(stake) or not math.isfinite(odds) or stake <= 0 or odds <= 1:
         raise ValueError('Importe y cuota no válidos')
-    return stake * (odds - 1) if outcome == 'won' else -stake if outcome == 'lost' else 0.0 if outcome == 'void' else None
+    return stake*(odds-1)/2 if outcome=='half_won' else -stake/2 if outcome=='half_lost' else stake * (odds - 1) if outcome == 'won' else -stake if outcome == 'lost' else 0.0 if outcome == 'void' else None

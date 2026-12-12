@@ -7,6 +7,7 @@ import math
 import os
 from pathlib import Path
 import sys
+import time
 from urllib.parse import urlparse
 import unicodedata
 from concurrent.futures import ProcessPoolExecutor
@@ -51,6 +52,16 @@ def expand(capture):
                 values = values['odds']
             else:
                 observed = event['observed_at']
+            if code=='ah':
+                for side,line,odds,original_label in values:
+                    from analysis.market_extensions import asian_key
+                    asian_key(side,float(line))
+                    records.append(dict(fixture_id=event['fixture_id'],betano_event_url=capture['url_prefix']+event['url_suffix'],
+                        observed_at=observed,home_label=event['home_label'],away_label=event['away_label'],market_label=label,
+                        period=period,selection_label=original_label,line=float(line),odds=odds,promotion=capture['promotion'],
+                        source=capture['source'],code=code,index=0,asian_side=side))
+                    count+=1
+                continue
             selections = [(None, text.format(**substitutions), odds, i)
                           for i, (text, odds) in enumerate(zip(definition[2], values))] if len(definition) == 3 else [
                 (line, f'{side} {line}', odds, i)
@@ -71,6 +82,23 @@ def expand(capture):
 
 def market_key(record):
     code, index = record['code'], record['index']
+    if code=='ah':
+        import re
+        from analysis.market_extensions import asian_key
+        if record['market_label']!='Hándicap Asiático (Resultado actual 0 - 0)' or record['period']!='FULL_TIME':return None
+        side=record['asian_side'];team=record['home_label'] if side=='HOME' else record['away_label']
+        # Exact team and signed line must be present in the original visible selection.
+        expected=re.escape(team)+r'\s*\(?\s*([+-]?\d+(?:[.,]\d+)?)\s*\)?'
+        m=re.fullmatch(expected,record['selection_label'].strip())
+        if not m or float(m[1].replace(',','.'))!=record['line']:return None
+        return asian_key(side,record['line'])
+    if code in {'bo','by'}:
+        if record['period']!='FULL_TIME':return None
+        if code=='bo' and record['market_label']=='Ambos equipos anotan o Más de 2.5':
+            if record['selection_label'] not in {'Sí','No (2-0, 1-0, 0-0, 0-1 o 0-2)'}:return None
+            return 'BTTS_OR_OVER25:'+('YES' if index==0 else 'NO')
+        if code=='by' and record['market_label']=='Ambos Anotan y Más/Menos (2.5)' and record['selection_label']=='Sí y Más de 2.5':return 'BTTS_AND_OVER25:YES'
+        return None
     expected = {
         'g':('Goles totales Más/Menos','FULL_TIME'),
         'd':('Doble oportunidad','FULL_TIME'),
@@ -221,6 +249,7 @@ def integrate(base, capture, now=None):
             'Le Mans UC 72':'Le Mans','FC Arouca':'Arouca'})
         # Exact public event names, locality and kickoff checked on 10/12/2026.
         aliases.update({'Iberia 1999':'FC Iberia 1999','SCU Torreense':'Torreense'})
+        aliases.update({'Cagliari Calcio':'Cagliari','CS Marítimo':'Maritimo'})
         remote_match=aliases.get(event['home_label'],event['home_label'])+' vs '+aliases.get(event['away_label'],event['away_label'])
         if norm(remote_match)!=norm(match['match']): raise ValueError('Equipos/localía no coinciden '+fid)
         if stamp(event['kickoff_at']) != stamp(match['kickoff_lima']):
@@ -261,6 +290,12 @@ def integrate(base, capture, now=None):
             else: row['status_betano']='Sin captura normal vigente equivalente; ver Auditoría'
     data['betano_bridge_audit']=audit
     data['betano_capture_missing_events']=[{'fixture_id':fid,'reason':reason} for fid,reason in missing.items()]
+    names={str(m['match_id']):m['match'] for m in data['results']}
+    notices=list(data.get('manual_context_notices',[]))
+    for fid,reason in missing.items():
+        notice='Betano sin equivalencia verificada: '+names[fid]+' · '+reason
+        if notice not in notices:notices.append(notice)
+    data['manual_context_notices']=notices
     data['network_limitation']='Betano leído en Chrome de WS casa; no consultado en LAN de oficina'
     data['manual_review_completed_at']=now.isoformat()
     return apply_policy(data)
@@ -278,7 +313,8 @@ def refresh_api_prices(base, api, day, fixtures):
         match['bookmaker']=current.get('bookmaker') or 'Sin cuota'
         for row in match['all_markets']:
             odds=(current.get('markets') or {}).get(row['key'])
-            ev=(1-row.get('push_probability',0))*(row['probability']*odds-1) if odds else None
+            from analysis.market_extensions import market_ev
+            ev=market_ev(row,odds) if odds else None
             row.update(odds=odds,odds_api=odds,ev=ev,ev_api=ev,
                 bookmaker=match['bookmaker'],bookmaker_api=match['bookmaker'],
                 api_provider_updated_at=current.get('provider_updated_at'),api_queried_at=current.get('queried_at'))
@@ -327,6 +363,8 @@ if __name__=='__main__':
     p.add_argument('--capture',type=Path,required=True)
     p.add_argument('--publish',action='store_true')
     p.add_argument('--context-workers',type=int,choices=range(1,5),default=1)
+    p.add_argument('--capture-wait-seconds',type=int,choices=range(0,301),default=0,
+                   help='Esperar una transferencia nueva hasta 300 s, sin renovar relojes ni reutilizar otra captura')
     args=p.parse_args()
     from config import load_environment
     from apis.football_api import FootballAPI
@@ -351,6 +389,9 @@ if __name__=='__main__':
             match['note']='Estado al corte: '+STATES.get(match['fixture_status'],match['fixture_status'])+'; marcador '+score+'. Excluido de picks y EV prepartido; no es un análisis en vivo.'
     refresh_manual_contexts(base,fixtures,args.context_workers)
     refresh_api_prices(base,api,day,[fixtures[str(m['match_id'])] for m in base['results']])
+    deadline=time.monotonic()+args.capture_wait_seconds
+    while not args.capture.exists() and time.monotonic()<deadline:
+        time.sleep(1)
     data=integrate(base,json.loads(args.capture.read_text(encoding='utf-8')))
     target=args.source.with_name(args.source.stem+'_bridge_'+datetime.now(timezone.utc).strftime('%Y%m%dT%H%M%SZ')+'.json')
     with target.open('x',encoding='utf-8') as f: json.dump(data,f,ensure_ascii=False,indent=2)

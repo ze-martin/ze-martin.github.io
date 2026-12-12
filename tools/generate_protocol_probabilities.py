@@ -52,6 +52,9 @@ def confidence(probability: float) -> str:
 
 
 def market_name(key: str) -> str:
+    from analysis.market_extensions import label
+    extended=label(key)
+    if extended:return extended
     market, selection = key.split(":", 1)
     return f"{market} {selection.replace('_', '.')}"
 
@@ -382,7 +385,9 @@ def build_model_audit(
     return {
         "base_model_source": base_model_source or (base_sources[0] if base_sources else None),
         "statistics_aggregation_version": "metric-samples-v1",
+        'temporal_pair_samples':{s:context.get('first_half_goals',{}).get(s,{}).get('paired_samples',0) for s in ('home','away')},
         'advanced_sample_min': {
+            'TEMPORAL':min(context.get('first_half_goals',{}).get(s,{}).get('paired_samples',0) for s in ('home','away')),
             'FIRST_HALF_TOTALS': min(context.get('first_half_goals', {}).get(s, {}).get('samples', 0) for s in ['home','away']),
             'CORNERS': min(context.get('attacking_quality', {}).get(s, {}).get('metric_samples', {}).get(k, 0) for s in ['home','away'] for k in ['corners_for','corners_against']),
             'SHOTS': min(context.get('attacking_quality', {}).get(s, {}).get('metric_samples', {}).get(k, 0) for s in ['home','away'] for k in ['shots_total_for','shots_total_against','shots_on_goal_for','shots_on_goal_against']),
@@ -512,6 +517,9 @@ def generate(from_date: date, to_date: date, leagues: list[str], date_lima_filte
                 probability_sources,
             )
             result["all_markets"] = result["probability_markets"]
+            from analysis.market_extensions import attach_payoffs, VERSION
+            attach_payoffs(result['all_markets'],getattr(model,'extension_payoffs',{}))
+            result['market_extension_version']=VERSION
             positive = [
                 row
                 for row in result["probability_markets"]

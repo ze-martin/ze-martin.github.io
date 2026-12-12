@@ -889,7 +889,8 @@ def enrich_data(data: dict[str, Any], betano: dict[str, dict[str, Any]]) -> dict
             fair = market.get("fair_odds") or fair_odds(market.get("probability"))
             market["edge_betano"] = round(betano_odds - fair, 4) if betano_odds is not None and fair is not None else None
             market["value_ratio_betano"] = round(betano_odds / fair, 4) if betano_odds is not None and fair is not None else None
-            market["ev_betano"] = round((1-market.get('push_probability',0))*((market.get("probability") or 0) * betano_odds - 1), 4) if betano_odds else None
+            from analysis.market_extensions import market_ev
+            market["ev_betano"] = round(market_ev(market,betano_odds),4) if betano_odds else None
             if betano_odds is None:
                 market["status_betano"] = "No encontrado en Betano"
             elif market["ev_betano"] > 0:
@@ -915,7 +916,7 @@ def enrich_data(data: dict[str, Any], betano: dict[str, dict[str, Any]]) -> dict
             fair = rec.get("fair_odds") or fair_odds(rec.get("probability"))
             rec["edge_betano"] = round(betano_odds - fair, 4) if betano_odds is not None and fair is not None else None
             rec["value_ratio_betano"] = round(betano_odds / fair, 4) if betano_odds is not None and fair is not None else None
-            rec["ev_betano"] = round((1-rec.get('push_probability',0))*((rec.get("probability") or 0) * betano_odds - 1), 4) if betano_odds else None
+            rec["ev_betano"] = round(market_ev(rec,betano_odds),4) if betano_odds else None
             rec["status_betano"] = (
                 "No encontrado en Betano"
                 if betano_odds is None
