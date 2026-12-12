@@ -27,7 +27,7 @@ th{position:sticky;top:0;background:#18233a;z-index:2;color:#cfe0ff;cursor:point
 <body>
 <header>
   <h1>Protocolo completo - Friendlies Clubs + La Liga + Serie A + Bundesliga + Premier League + Primeira Liga + Ligue 1 + Liga Profesional Argentina + Major League Soccer - 2026-12-12</h1>
-  <div class="meta">HTML exportado: 2026-12-11 23:17 · Corte original de predicción: 2026-12-12T03:43:16.419387+00:00 · Modelo: poisson-shrink-v2 · Política selection-v3-context · 31 partidos · 4695 mercados</div>
+  <div class="meta">HTML exportado: 2026-12-11 23:21 · Corte original de predicción: 2026-12-12T03:43:16.419387+00:00 · Modelo: poisson-shrink-v2 · Política selection-v3-context · 31 partidos · 4695 mercados</div>
 <div class="meta"><p>Betano sin equivalencia verificada: Nice vs Lens · Error: Ficha no coincide</p><p>Betano sin equivalencia verificada: Lahti vs Reipas · Lahti–Reipas: Betano 06:30, API-Football 06:00</p><p>Betano sin equivalencia verificada: JIPPO vs KuPS Akatemia · JIPPO–KuPS Akatemia sin ficha pública verificada</p><p>Betano sin equivalencia verificada: Gama vs Rio Verde · Gama–Rio Verde sin ficha pública verificada</p><p>Betano sin equivalencia verificada: ASA vs Falcon · ASA–Falcon sin ficha pública verificada</p></div><p class="meta">Revisión al corte: 11/12/2026 23:16:58 Perú · Capturas Betano: 23:11:16–23:14:10 Perú. Informe estático: precios no en vivo, revalidar después de 10 minutos desde cada captura.</p></header>
 <main>
   <section class="card guide"><a href="../dashboard.html">Dashboard y resultados históricos</a> · <a href="protocolo_20261212_full_pc_jugadores.csv">CSV jugadores</a><br>
@@ -206,13 +206,14 @@ const q=document.getElementById('q');
 const match=document.getElementById('match');
 const filter=document.getElementById('filter');
 const rows=Array.from(document.querySelectorAll('#markets tbody tr'));
+const rowSearchText=new Map(rows.map(tr=>[tr,tr.textContent.toLowerCase()]));
 function pos(v){const n=parseFloat(v||'-999');return !Number.isNaN(n)&&n>0;}
 function applyFilters(){
   const term=q.value.toLowerCase().trim();
   const m=match.value;
   const f=filter.value;
   for(const tr of rows){
-    const txt=tr.innerText.toLowerCase();
+    const txt=rowSearchText.get(tr)||'';
     let ok=(!term||txt.includes(term))&&(!m||tr.dataset.match===m);
     if(f==='evpos') ok=ok&&(pos(tr.dataset.evApi)||pos(tr.dataset.evBetano));
     if(f==='api') ok=ok&&tr.dataset.api==='1';
