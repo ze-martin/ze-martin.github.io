@@ -15,6 +15,7 @@ if str(PROJECT_ROOT) not in sys.path:
 
 from analysis.evaluator import expected_value
 from analysis.model import PoissonModel, TeamStats
+from analysis.market_extensions import temporal_probabilities
 from apis.football_api import FootballAPI
 from config import load_environment
 
@@ -386,6 +387,7 @@ def build_model_audit(
         "base_model_source": base_model_source or (base_sources[0] if base_sources else None),
         "statistics_aggregation_version": "metric-samples-v1",
         'temporal_pair_samples':{s:context.get('first_half_goals',{}).get(s,{}).get('paired_samples',0) for s in ('home','away')},
+        'temporal_model_status':('Experimental: independencia temporal no validada' if temporal_probabilities(context) else 'No calculada: cobertura insuficiente, dato inválido o tasa por mitad nula'),
         'advanced_sample_min': {
             'TEMPORAL':min(context.get('first_half_goals',{}).get(s,{}).get('paired_samples',0) for s in ('home','away')),
             'FIRST_HALF_TOTALS': min(context.get('first_half_goals', {}).get(s, {}).get('samples', 0) for s in ['home','away']),

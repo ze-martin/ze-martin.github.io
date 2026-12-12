@@ -44,6 +44,9 @@ class ExtensionTests(unittest.TestCase):
         p={s:dict(paired_samples=8,first_paired_for_avg=.5,first_paired_against_avg=.5,second_paired_for_avg=.5,second_paired_against_avg=.5) for s in ('home','away')}
         out=temporal_probabilities({'first_half_goals':p})
         self.assertAlmostEqual(out['TEAM_BOTH_HALVES:HOME_YES'],(1-math.exp(-.5))**2)
+        p['home']['first_paired_for_avg']=0
+        p['away']['first_paired_against_avg']=0
+        self.assertEqual(temporal_probabilities({'first_half_goals':p}),{})
     def test_regularized_players(self):
         from analysis.player_experiment import project
         h=[dict(minutes=90,goals=int(i%3==0)) for i in range(12)]

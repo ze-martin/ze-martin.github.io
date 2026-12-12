@@ -22,6 +22,10 @@ ejecuciones del generador y enriquecimiento, nunca retrospectivamente al exporta
 - Equipo marca en ambos tiempos, gol en cada tiempo y ambos en cada tiempo:
   Poisson temporal experimental con medias HT/FT de los mismos históricos,
   mínimo ocho pares por lado. Independencia temporal explícita, no validada.
+  Revisión `market-extension-v1.1`: si alguna tasa por mitad es nula, no se
+  generan estos mercados; una muestra sin eventos no prueba certeza futura.
+  No se aplica un recorte porcentual para esconder un 100%. La primera revisión
+  v1 se conserva y la corrección queda en un snapshot nuevo sin cambiar principales.
 - Jugadores: hasta doce apariciones previas con datos; observaciones habituales
   conservadas y Gamma-Poisson experimental para goles/tiros al arco a 30/60/75/90
   minutos. Prior de posición en el equipo con >=3 compañeros de suficiente

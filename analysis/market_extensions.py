@@ -1,7 +1,7 @@
 """Versioned exploratory markets. Exact score payoffs; no operational promotion."""
 import math
 
-VERSION='market-extension-v1'
+VERSION='market-extension-v1.1'
 FAMILIES={'ASIAN_HANDICAP','BTTS_OR_OVER25','BTTS_AND_OVER25','TEAM_BOTH_HALVES','GOAL_EACH_HALF','BTTS_EACH_HALF'}
 LINES=(-2,-1.75,-1.5,-1.25,-1,-.75,-.5,-.25,0,.25,.5,.75,1,1.25,1.5,1.75,2,2.5)
 
@@ -88,6 +88,9 @@ def temporal_probabilities(context):
             own=profiles[side].get(half+'_paired_for_avg');against=profiles[opp].get(half+'_paired_against_avg')
             if any(not isinstance(x,(float,int)) or not math.isfinite(x) or x<0 for x in (own,against)):return {}
             rates[side,half]=(own+against)/2
+    # A finite zero-event sample cannot justify a deterministic future half.
+    # Without a validated temporal prior, abstain rather than clamp a probability.
+    if any(v<=0 for v in rates.values()):return {}
     p={(s,h):1-math.exp(-v) for (s,h),v in rates.items()}
     result={}
     for side in ('home','away'):
@@ -101,9 +104,10 @@ def temporal_probabilities(context):
 
 def report_audit_html(data):
     import html
+    snapshot_version=html.escape(', '.join(sorted({m.get('market_extension_version') for m in data.get('results',[]) if m.get('market_extension_version')})) or VERSION)
     rows=[]
     for match in data.get('results',[]):
         markets=match.get('all_markets',[]);counts={f:sum(q['key'].startswith(f+':') for q in markets) for f in FAMILIES}
         samples=(match.get('model_audit') or {}).get('temporal_pair_samples',{})
-        rows.append('<tr><td>'+html.escape(match['match'])+'</td><td>'+str(counts['ASIAN_HANDICAP'])+'</td><td>'+str(counts['BTTS_OR_OVER25']+counts['BTTS_AND_OVER25'])+'</td><td>'+str(sum(counts[f] for f in ('TEAM_BOTH_HALVES','GOAL_EACH_HALF','BTTS_EACH_HALF')))+'</td><td>'+html.escape(str(samples))+'</td></tr>')
-    return '<section class="card panel" data-view="auditoria" hidden><h2>Catálogo ampliado · '+VERSION+'</h2><p>Nuevos mercados exploratorios: no alteran principales, U ni Telegram hasta validación temporal propia. Hándicap asiático: Prob = beneficio completo o parcial; ver probabilidades de ganar/medio ganar/devolver/medio perder/perder en Riesgo y CSV. Cuota justa y EV usan el pago esperado, no p × cuota − 1 si existen devoluciones.</p><p>Modelos por tiempos: dos Poisson con tasas HT y FT emparejadas; mínimo ocho partidos por equipo. Independencia entre mitades no validada. Sin cobertura: no se crea una probabilidad. Jugadores: hasta doce partidos, modelo Gamma-Poisson por exposición y posición, sin titularidad o minutos futuros supuestos, sin EV. Rachas y motivación no provocan aumentos arbitrarios.</p><p>Alternativas no son una combinada recomendada. AH 0 equivale a DNB; AH +0,5 a doble oportunidad; ambos anotan implica más de 1,5. No multiplicar probabilidades correlacionadas, no sumar cuotas ni fabricar el precio conjunto. AH de API con línea visitante ambigua no se importa sin equivalencia verificada.</p><table><tr><th>Partido</th><th>AH</th><th>BTTS O/Y</th><th>Por tiempos</th><th>Muestras HT/FT L/V</th></tr>'+''.join(rows)+'</table></section>'
+        rows.append('<tr><td>'+html.escape(match['match'])+'</td><td>'+str(counts['ASIAN_HANDICAP'])+'</td><td>'+str(counts['BTTS_OR_OVER25']+counts['BTTS_AND_OVER25'])+'</td><td>'+str(sum(counts[f] for f in ('TEAM_BOTH_HALVES','GOAL_EACH_HALF','BTTS_EACH_HALF')))+'</td><td>'+html.escape(str(samples))+' · '+html.escape(str((match.get('model_audit') or {}).get('temporal_model_status','Estado temporal no registrado en este snapshot')))+'</td></tr>')
+    return '<section class="card panel" data-view="auditoria" hidden><h2>Catálogo ampliado · '+snapshot_version+'</h2><p>Nuevos mercados exploratorios: no alteran principales, U ni Telegram hasta validación temporal propia. Hándicap asiático: Prob = beneficio completo o parcial; ver probabilidades de ganar/medio ganar/devolver/medio perder/perder en Riesgo y CSV. Cuota justa y EV usan el pago esperado, no p × cuota − 1 si existen devoluciones.</p><p>Modelos por tiempos: dos Poisson con tasas HT y FT emparejadas; mínimo ocho partidos por equipo. Independencia entre mitades no validada. Sin cobertura o con alguna tasa temporal nula: no se calcula, en vez de presentar 100% de certeza. Jugadores: hasta doce partidos, modelo Gamma-Poisson por exposición y posición, sin titularidad o minutos futuros supuestos, sin EV. Rachas y motivación no provocan aumentos arbitrarios.</p><p>Alternativas no son una combinada recomendada. AH 0 equivale a DNB; AH +0,5 a doble oportunidad; ambos anotan implica más de 1,5. No multiplicar probabilidades correlacionadas, no sumar cuotas ni fabricar el precio conjunto. AH de API con línea visitante ambigua no se importa sin equivalencia verificada.</p><table><tr><th>Partido</th><th>AH</th><th>BTTS O/Y</th><th>Por tiempos</th><th>Muestras HT/FT L/V</th></tr>'+''.join(rows)+'</table></section>'
