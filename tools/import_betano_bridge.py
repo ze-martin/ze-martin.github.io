@@ -250,6 +250,9 @@ def integrate(base, capture, now=None):
         # Exact public event names, locality and kickoff checked on 10/12/2026.
         aliases.update({'Iberia 1999':'FC Iberia 1999','SCU Torreense':'Torreense'})
         aliases.update({'Cagliari Calcio':'Cagliari','CS Marítimo':'Maritimo'})
+        # Public Chrome fixture IDs, locality and exact kickoff verified 13/12/2026.
+        aliases.update({'FC Haka Valkeakoski':'Haka','Moreirense FC':'Moreirense',
+                        'EE.\u00a0UU.':'USA','EE. UU.':'USA'})
         remote_match=aliases.get(event['home_label'],event['home_label'])+' vs '+aliases.get(event['away_label'],event['away_label'])
         if norm(remote_match)!=norm(match['match']): raise ValueError('Equipos/localía no coinciden '+fid)
         if stamp(event['kickoff_at']) != stamp(match['kickoff_lima']):

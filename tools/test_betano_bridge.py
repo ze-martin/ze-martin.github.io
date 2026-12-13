@@ -60,6 +60,20 @@ class BridgeTests(unittest.TestCase):
         self.assertEqual(self.base,original)
         self.assertEqual(len(expand(self.capture)),2)
 
+    def test_verified_dec13_aliases_keep_original_labels_and_locality(self):
+        for label, canonical in [('FC Haka Valkeakoski','Haka'),
+                                 ('Moreirense FC','Moreirense'),
+                                 ('EE.\u00a0UU.','USA'),('EE. UU.','USA')]:
+            with self.subTest(label=label):
+                base=deepcopy(self.base); capture=deepcopy(self.capture)
+                base['results'][0]['match']=canonical+' vs Fiorentina'
+                capture['events'][0]['home_label']=label
+                result=integrate(base,capture,self.now)
+                self.assertEqual(result['results'][0]['match'],canonical+' vs Fiorentina')
+                self.assertEqual(capture['events'][0]['home_label'],label)
+                capture['events'][0]['home_label']='Otro equipo'
+                with self.assertRaises(ValueError):integrate(base,capture,self.now)
+
     def test_partial_requires_exact_explicit_missing_scope(self):
         base=deepcopy(self.base)
         absent=deepcopy(base['results'][0]);absent.update(match_id=2,match='Otro vs Rival',pre_match_eligible=False)
