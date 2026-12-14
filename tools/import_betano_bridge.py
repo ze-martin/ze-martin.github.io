@@ -253,6 +253,8 @@ def integrate(base, capture, now=None):
         # Public Chrome fixture IDs, locality and exact kickoff verified 13/12/2026.
         aliases.update({'FC Haka Valkeakoski':'Haka','Moreirense FC':'Moreirense',
                         'EE.\u00a0UU.':'USA','EE. UU.':'USA'})
+        # Betano event 92856620: locality/date/kickoff verified against fixture 1570487.
+        aliases.update({'RCD Espanyol':'Espanyol'})
         remote_match=aliases.get(event['home_label'],event['home_label'])+' vs '+aliases.get(event['away_label'],event['away_label'])
         if norm(remote_match)!=norm(match['match']): raise ValueError('Equipos/localía no coinciden '+fid)
         if stamp(event['kickoff_at']) != stamp(match['kickoff_lima']):
