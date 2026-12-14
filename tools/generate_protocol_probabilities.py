@@ -412,6 +412,33 @@ def build_model_audit(
     }
 
 
+def apply_advanced_coverage_guard(result: dict) -> dict:
+    """New revisions only: missing audited family coverage is not a prediction."""
+    from copy import deepcopy
+    result = deepcopy(result)
+    audit = result.get('model_audit') or {}
+    samples = audit.get('advanced_sample_min')
+    if not isinstance(samples, dict):
+        return result
+    omitted = []
+    for row in result.get('all_markets', []):
+        family = next((f for f in ('CORNERS','SHOTS','CARDS') if row.get('key','').startswith(f)), None)
+        if family and family in samples and (samples[family] is None or samples[family] <= 0):
+            omitted.append({'key':row['key'],'market':row.get('market'),
+                'status':'No calculada','reason':'Cobertura mínima auditada de familia '+family+' nula o no verificable; no convertir ausencia de muestra en certeza'})
+    if not omitted:
+        return result
+    keys = {r['key'] for r in omitted}
+    for field in ('all_markets','probability_markets'):
+        if isinstance(result.get(field), list):
+            result[field] = [r for r in result[field] if r.get('key') not in keys]
+    if (result.get('recommended_pick') or {}).get('key') in keys:
+        result['recommended_pick'] = None
+    result['model_audit']['advanced_coverage_guard'] = {'version':'advanced-coverage-v1','uncalculated_markets':omitted}
+    result['note'] = (result.get('note','')+'; '+str(len(omitted))+' mercados avanzados No calculada por cobertura mínima auditada nula; no son probabilidades 0%/100%.').lstrip('; ')
+    return result
+
+
 def generate(from_date: date, to_date: date, leagues: list[str], date_lima_filter: str | None = None, selected_numbers: set[int] | None = None) -> dict:
     api = FootballAPI()
     model = PoissonModel()
@@ -542,6 +569,7 @@ def generate(from_date: date, to_date: date, leagues: list[str], date_lima_filte
         else:
             result["note"] = "; ".join(note_parts) if note_parts else "No se pudieron calcular probabilidades"
         result["model_audit"] = build_model_audit(match, stats, base_model_source, probability_sources)
+        result = apply_advanced_coverage_guard(result)
         results.append(result)
 
     return {

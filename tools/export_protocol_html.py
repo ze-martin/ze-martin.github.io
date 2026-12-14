@@ -592,6 +592,14 @@ def write_html(rows: list[dict], summary: list[dict], data: dict, src: Path, tit
     context_html+=audit_html(data)
     from analysis.market_extensions import report_audit_html
     if any(m.get('market_extension_version') for m in data.get('results',[])):context_html+=report_audit_html(data)
+    coverage_rows=[]
+    for match in data.get('results',[]):
+        omitted=(match.get('model_audit') or {}).get('advanced_coverage_guard',{}).get('uncalculated_markets',[])
+        for item in omitted:
+            coverage_rows.append('<tr>'+''.join('<td>'+html.escape(str(v))+'</td>' for v in
+                (match.get('match',''),item.get('key',''),'No calculada',item.get('reason','')) )+'</tr>')
+    if coverage_rows:
+        context_html+='<section class="card panel" data-view="auditoria" hidden><h2>Mercados no calculados · cobertura deportiva</h2><p>Ausencia de cobertura auditada no es un dato cero ni una probabilidad cierta. Se conserva el motivo, sin EV ni selección; el snapshot original permanece intacto.</p><div class="tablewrap"><table id="uncalculated"><thead><tr><th>Partido</th><th>Mercado</th><th>Estado</th><th>Motivo</th></tr></thead><tbody>'+''.join(coverage_rows)+'</tbody></table></div></section>'
     combo = build_combo_rows(rows)
     combo_rows = "\n".join(
         "<tr>"

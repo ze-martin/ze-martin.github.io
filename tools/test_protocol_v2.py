@@ -32,6 +32,19 @@ def sample_data(ev=.1, sample=12, odds=1.5):
 
 
 class SelectionTests(unittest.TestCase):
+    def test_new_revision_missing_advanced_coverage_is_not_certainty(self):
+        from tools.generate_protocol_probabilities import apply_advanced_coverage_guard
+        d=sample_data();m=d['results'][0]
+        m['model_audit']['advanced_sample_min']={'CORNERS':0}
+        m['all_markets'].append({'key':'CORNERS_TOTALS:UNDER_11_5','probability':1.0})
+        guarded=apply_advanced_coverage_guard(m)
+        self.assertEqual(len(m['all_markets']),2)
+        self.assertEqual(len(guarded['all_markets']),1)
+        self.assertEqual(guarded['all_markets'][0]['probability'],.8)
+        self.assertEqual(guarded['model_audit']['advanced_coverage_guard']['uncalculated_markets'][0]['status'],'No calculada')
+        m['model_audit']['advanced_sample_min']['CORNERS']=2
+        self.assertEqual(len(apply_advanced_coverage_guard(m)['all_markets']),2)
+
     def test_negative_ev_is_never_principal(self):
         d=apply_policy(sample_data(ev=-.01))
         self.assertIsNone(d['results'][0]['recommended_pick'])

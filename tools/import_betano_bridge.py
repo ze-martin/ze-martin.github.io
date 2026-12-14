@@ -255,6 +255,8 @@ def integrate(base, capture, now=None):
                         'EE.\u00a0UU.':'USA','EE. UU.':'USA'})
         # Betano event 92856620: locality/date/kickoff verified against fixture 1570487.
         aliases.update({'RCD Espanyol':'Espanyol'})
+        # Public Betano event 94879849 checked against fixture 1647903, 15/12/2026.
+        aliases.update({'Bradford City':'Bradford'})
         remote_match=aliases.get(event['home_label'],event['home_label'])+' vs '+aliases.get(event['away_label'],event['away_label'])
         if norm(remote_match)!=norm(match['match']): raise ValueError('Equipos/localía no coinciden '+fid)
         if stamp(event['kickoff_at']) != stamp(match['kickoff_lima']):

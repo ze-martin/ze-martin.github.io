@@ -64,7 +64,7 @@ class BridgeTests(unittest.TestCase):
         for label, canonical in [('FC Haka Valkeakoski','Haka'),
                                  ('Moreirense FC','Moreirense'),
                                  ('EE.\u00a0UU.','USA'),('EE. UU.','USA'),
-                                 ('RCD Espanyol','Espanyol')]:
+                                 ('RCD Espanyol','Espanyol'),('Bradford City','Bradford')]:
             with self.subTest(label=label):
                 base=deepcopy(self.base); capture=deepcopy(self.capture)
                 base['results'][0]['match']=canonical+' vs Fiorentina'
