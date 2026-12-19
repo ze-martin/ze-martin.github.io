@@ -157,7 +157,9 @@ def run(source, day, prepare_only=False):
         from services.xi_experiment import prepare
         raw=prepare(raw)
     except Exception as error:
-        raw['xi_experiment_audit']={'status':'No calculada','reason':type(error).__name__+': modelo sin ajuste verificable; no se inventan probabilidades'}
+        reason=(str(error) if getattr(error,'manual_training_budget_unavailable',False) else
+                type(error).__name__+': modelo sin ajuste verificable; no se inventan probabilidades')
+        raw['xi_experiment_audit']={'status':'No calculada','reason':reason}
         print('Experimento XI no disponible: '+type(error).__name__,flush=True)
     # Refresh odds after player enrichment, not only at the start of a long run.
     from apis.football_api import FootballAPI

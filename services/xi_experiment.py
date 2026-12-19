@@ -1,11 +1,16 @@
 """Private training pipeline and read-only experimental XI projection."""
 from concurrent.futures import ProcessPoolExecutor
+from contextlib import closing
 from datetime import datetime,timezone
 from pathlib import Path
-import hashlib,json
+import hashlib,json,os,sqlite3
 from analysis.xi_model import instant,train,predict,VERSION
 
 ROOT=Path(__file__).resolve().parents[1]
+
+class ManualTrainingBudgetUnavailable(ValueError):
+    """Safe, non-secret explanation for an omitted optional experiment."""
+    manual_training_budget_unavailable=True
 
 def _api():
     from config import load_environment
@@ -44,6 +49,19 @@ def pending_fixtures(fixtures, cutoff):
     return [f for f in fixtures if f['fixture']['status']['short']=='NS'
             and instant(f['fixture']['date'])>instant(cutoff)]
 
+def check_manual_training_reserve(estimate, reserve=1500):
+    """Optional XI training must leave the configured manual closing budget intact."""
+    configured=os.getenv('APUESTAS_MANUAL_REQUEST_LIMIT')
+    if not configured:return
+    limit=int(configured)
+    path=ROOT/'data/manual_request_budget.sqlite'
+    if not path.exists():raise ManualTrainingBudgetUnavailable('Presupuesto manual no verificable antes del entrenamiento XI')
+    with closing(sqlite3.connect(path,timeout=30)) as connection:
+        used=connection.execute('SELECT count(*) FROM requests WHERE day=?',
+            (datetime.now(timezone.utc).date().isoformat(),)).fetchone()[0]
+    if limit-used < estimate+reserve:
+        raise ManualTrainingBudgetUnavailable('Reserva manual insuficiente para XI experimental; conservar consultas para el protocolo y cierre')
+
 def prepare(data):
     """Fit before the final quote capture; never query bookmakers here."""
     cutoff=datetime.now(timezone.utc).isoformat();a=_api()
@@ -71,6 +89,7 @@ def prepare(data):
     teams=sorted({f['teams'][s]['id'] for f in fixtures for s in ('home','away')})
     history_size=max(24,min(60,(120+len(teams)-1)//len(teams)))
     estimate=(history_size+1)*len(teams)+16*len(fixtures)
+    check_manual_training_reserve(estimate)
     if status['limit_day']-status['current']<estimate+1500:
         raise ValueError('Presupuesto insuficiente para el tamaño de este lote y la reserva API')
     with ProcessPoolExecutor(max_workers=4) as pool:

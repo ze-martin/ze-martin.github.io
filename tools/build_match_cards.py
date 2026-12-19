@@ -1,10 +1,12 @@
 """Build a separate, sanitized match dashboard; no odds requests or pick selection."""
 import argparse
+from contextlib import closing
 from concurrent.futures import ProcessPoolExecutor, as_completed
 from datetime import datetime, timezone
 import hashlib
 import json
 import os
+import sqlite3
 from pathlib import Path
 import subprocess
 import sys
@@ -14,6 +16,18 @@ sys.path.insert(0, str(ROOT))
 from services.match_profiles import METRICS, history_before, instant, profile, referee_profile
 
 PUBLIC_FILES = ['fichas.html', 'outputs/match_cards.json']
+
+def check_manual_enrichment_reserve(reserve=1000):
+    """Do not let optional deep profiles consume the closing budget for reports."""
+    limit=os.getenv('APUESTAS_MANUAL_REQUEST_LIMIT')
+    if not limit:return
+    path=ROOT/'data/manual_request_budget.sqlite'
+    if not path.exists():raise RuntimeError('Presupuesto manual no verificable para ampliar fichas')
+    with closing(sqlite3.connect(path,timeout=30))as connection:
+        used=connection.execute('SELECT count(*)FROM requests WHERE day=?',
+            (datetime.now(timezone.utc).date().isoformat(),)).fetchone()[0]
+    if int(limit)-used<reserve:
+        raise RuntimeError('Reserva manual para cierre: ficha ampliada pendiente, sin inventar métricas')
 
 
 def market_label(key, fallback):
@@ -113,6 +127,7 @@ def build(sources, enrich=False, refresh_status=False):
     pending = [(d,m,h) for d,m,h in inputs if enrich and records.get(str(m['match_id']),{}).get('source_hash') != h]
     fixtures = {}; fixture_times = {}; teamhist = {}; leaguehist = {}; standings = {}; squads = {}; stats = {}; errors = []
     if pending:
+        check_manual_enrichment_reserve()
         status = request('status', {})
         state = status.get('items', {})
         if status.get('error') or not state.get('subscription',{}).get('active'):

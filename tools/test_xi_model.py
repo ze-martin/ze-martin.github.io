@@ -75,6 +75,40 @@ class XiTests(unittest.TestCase):
         self.assertEqual(r['recommended_pick']['probability'],.8)
 
 class DailyFixtureScopeTests(unittest.TestCase):
+    def test_omitted_optional_xi_audit_is_visible_escaped_and_read_only(self):
+        from tools.xi_view import audit_html
+        data={'xi_experiment_audit':{'status':'No calculada','reason':'Reserva manual insuficiente <script>bad</script>'}}
+        original=copy.deepcopy(data)
+        result=audit_html(data)
+        self.assertIn('Reserva manual insuficiente',result)
+        self.assertNotIn('<script>',result)
+        self.assertIn('data-view="auditoria" hidden',result)
+        self.assertEqual(data,original)
+
+    def test_manual_training_leaves_closing_reserve_and_does_not_spend(self):
+        import sqlite3
+        from contextlib import closing
+        from services import xi_experiment
+        with tempfile.TemporaryDirectory() as tmp:
+            root=Path(tmp);(root/'data').mkdir()
+            path=root/'data/manual_request_budget.sqlite'
+            with closing(sqlite3.connect(path))as c:
+                c.execute('create table requests(day text,at real)')
+                c.executemany('insert into requests values(?,?)',[(datetime.now(timezone.utc).date().isoformat(),0)]*100)
+                c.commit()
+            with patch.object(xi_experiment,'ROOT',root),patch.dict('os.environ',{'APUESTAS_MANUAL_REQUEST_LIMIT':'2000'}):
+                xi_experiment.check_manual_training_reserve(400)
+                with self.assertRaisesRegex(ValueError,'Reserva manual insuficiente'):
+                    xi_experiment.check_manual_training_reserve(401)
+            with closing(sqlite3.connect(path))as c:self.assertEqual(c.execute('select count(*)from requests').fetchone()[0],100)
+
+    def test_manual_training_fails_closed_without_budget_state(self):
+        from services import xi_experiment
+        with tempfile.TemporaryDirectory()as tmp:
+            with patch.object(xi_experiment,'ROOT',Path(tmp)),patch.dict('os.environ',{'APUESTAS_MANUAL_REQUEST_LIMIT':'5000'}):
+                with self.assertRaisesRegex(ValueError,'no verificable'):
+                    xi_experiment.check_manual_training_reserve(10)
+
     def test_pending_scope_excludes_started_and_past_ns_without_mutation(self):
         from services.xi_experiment import pending_fixtures
         rows=[{'fixture':{'id':i,'status':{'short':state},'date':when}} for i,state,when in
