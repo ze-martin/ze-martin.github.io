@@ -27,6 +27,8 @@ def stamp(value):
 
 
 def normalize_capture(capture):
+    if '\ufffd' in json.dumps(capture,ensure_ascii=False):
+        raise ValueError('Transferencia con caracteres Unicode dañados; recuperar la captura original sin alterar precios ni horas')
     columns=capture.get('event_columns')
     if columns is None: return capture
     expected=['fixture_id','url_suffix','home_label','away_label','kickoff_at','observed_at','quote_count','quotes']

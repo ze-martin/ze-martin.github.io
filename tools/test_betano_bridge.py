@@ -83,6 +83,11 @@ class BridgeTests(unittest.TestCase):
         capture=deepcopy(self.capture);capture['capture_location']='unverified'
         with self.assertRaises(ValueError):integrate(self.base,capture,self.now)
 
+    def test_damaged_unicode_transfer_rejected(self):
+        capture=deepcopy(self.capture)
+        capture['market_dictionary']['g'][0]='Goles \ufffd totales'
+        with self.assertRaises(ValueError):integrate(self.base,capture,self.now)
+
     def test_verified_dec13_aliases_keep_original_labels_and_locality(self):
         for label, canonical in [('FC Haka Valkeakoski','Haka'),
                                  ('Moreirense FC','Moreirense'),
