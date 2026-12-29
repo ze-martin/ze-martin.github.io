@@ -60,6 +60,17 @@ class BridgeTests(unittest.TestCase):
         self.assertEqual(self.base,original)
         self.assertEqual(len(expand(self.capture)),2)
 
+    def test_uppercase_verified_alias_preserves_identity_and_locality(self):
+        capture=deepcopy(self.capture)
+        capture['events'][0].update(home_label='AC MONZA',away_label='AC FIORENTINA')
+        result=integrate(self.base,capture,self.now)
+        self.assertEqual(result['results'][0]['match'],'Monza vs Fiorentina')
+        self.assertEqual(capture['events'][0]['home_label'],'AC MONZA')
+        capture['events'][0].update(home_label='AC FIORENTINA',away_label='AC MONZA')
+        with self.assertRaises(ValueError):integrate(self.base,capture,self.now)
+        capture['events'][0]['home_label']='AC MONZA B'
+        with self.assertRaises(ValueError):integrate(self.base,capture,self.now)
+
     def test_verified_dec13_aliases_keep_original_labels_and_locality(self):
         for label, canonical in [('FC Haka Valkeakoski','Haka'),
                                  ('Moreirense FC','Moreirense'),

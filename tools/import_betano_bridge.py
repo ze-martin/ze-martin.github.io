@@ -257,7 +257,9 @@ def integrate(base, capture, now=None):
         aliases.update({'RCD Espanyol':'Espanyol'})
         # Public Betano event 94879849 checked against fixture 1647903, 15/12/2026.
         aliases.update({'Bradford City':'Bradford'})
-        remote_match=aliases.get(event['home_label'],event['home_label'])+' vs '+aliases.get(event['away_label'],event['away_label'])
+        # Same verified aliases under the site's uppercase presentation, not fuzzy matching.
+        identity_aliases={norm(label):canonical for label,canonical in aliases.items()}
+        remote_match=identity_aliases.get(norm(event['home_label']),event['home_label'])+' vs '+identity_aliases.get(norm(event['away_label']),event['away_label'])
         if norm(remote_match)!=norm(match['match']): raise ValueError('Equipos/localía no coinciden '+fid)
         if stamp(event['kickoff_at']) != stamp(match['kickoff_lima']):
             raise ValueError('Horario remoto no coincide '+fid)
