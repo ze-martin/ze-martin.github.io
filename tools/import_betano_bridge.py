@@ -129,6 +129,9 @@ def market_key(record):
 def integrate(base, capture, now=None):
     now = now or datetime.now(timezone.utc)
     capture=normalize_capture(capture)
+    location=capture.get('capture_location','house')
+    if location not in {'local','house'}:raise ValueError('Procedencia de captura no reconocida')
+    provenance='Chrome asistido · WS local' if location=='local' else 'Chrome asistido · WS casa'
     records = expand(capture)
     events = {str(e['fixture_id']):e for e in capture['events']}
     if len(events)!=len(capture['events']): raise ValueError('Fixture remoto duplicado')
@@ -286,7 +289,7 @@ def integrate(base, capture, now=None):
                 lookup[(fid,key)]=entry
         mapped[match['match']]={'odds':prices,'url':capture['url_prefix']+event['url_suffix'],'market_count':len(prices)}
     data = enrich_data(data,mapped)
-    data['betano_enrichment']={'bookmaker':'Betano','source':'Chrome asistido · WS casa',
+    data['betano_enrichment']={'bookmaker':'Betano','source':provenance,
         'imported_at':now.isoformat(),'observed_from':min(r['observed_at'] for r in records),
         'observed_to':max(r['observed_at'] for r in records),'normal_observed':len(records)}
     for match in data['results']:
@@ -295,7 +298,7 @@ def integrate(base, capture, now=None):
             entry=lookup.get((str(match['match_id']),row['key']))
             if entry:
                 row['betano_observed_at']=entry['observed_at']
-                row['betano_provenance']='Chrome asistido · WS casa'
+                row['betano_provenance']=provenance
             else: row['status_betano']='Sin captura normal vigente equivalente; ver Auditoría'
     data['betano_bridge_audit']=audit
     data['betano_capture_missing_events']=[{'fixture_id':fid,'reason':reason} for fid,reason in missing.items()]
@@ -305,7 +308,9 @@ def integrate(base, capture, now=None):
         notice='Betano sin equivalencia verificada: '+names[fid]+' · '+reason
         if notice not in notices:notices.append(notice)
     data['manual_context_notices']=notices
-    data['network_limitation']='Betano leído en Chrome de WS casa; no consultado en LAN de oficina'
+    data['betano_capture_location']=location
+    data['network_limitation']=('Betano leído directamente en Chrome habitual de esta WS; sin conexión a WS casa'
+                                if location=='local' else 'Betano leído en Chrome de WS casa; no consultado en LAN de oficina')
     data['manual_review_completed_at']=now.isoformat()
     return apply_policy(data)
 

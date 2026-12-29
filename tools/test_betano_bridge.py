@@ -71,6 +71,18 @@ class BridgeTests(unittest.TestCase):
         capture['events'][0]['home_label']='AC MONZA B'
         with self.assertRaises(ValueError):integrate(self.base,capture,self.now)
 
+    def test_local_capture_keeps_honest_provenance(self):
+        capture=deepcopy(self.capture);capture['capture_location']='local'
+        result=integrate(self.base,capture,self.now)
+        self.assertEqual(result['betano_enrichment']['source'],'Chrome asistido · WS local')
+        self.assertEqual(result['results'][0]['all_markets'][0]['betano_provenance'],'Chrome asistido · WS local')
+        self.assertEqual(result['betano_capture_location'],'local')
+        self.assertNotIn('capture_location',self.capture)
+
+    def test_unknown_capture_location_rejected(self):
+        capture=deepcopy(self.capture);capture['capture_location']='unverified'
+        with self.assertRaises(ValueError):integrate(self.base,capture,self.now)
+
     def test_verified_dec13_aliases_keep_original_labels_and_locality(self):
         for label, canonical in [('FC Haka Valkeakoski','Haka'),
                                  ('Moreirense FC','Moreirense'),

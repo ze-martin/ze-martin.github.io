@@ -249,19 +249,20 @@ def finish_review(data,source,target,day,presentation_only=False):
         block='<div class="meta">'+''.join('<p>'+esc(n)+'</p>' for n in notices)+'</div>'
         report.write_text(content.replace('</header>',block+'</header>',1),encoding='utf-8')
     bridge=data.get('betano_bridge_audit',[])
+    capture_provenance=data.get('betano_enrichment',{}).get('source') or 'Chrome asistido · WS casa'
     if not bridge and data.get('network_limitation'):
         content=report.read_text(encoding='utf-8')
         notice='<p class="meta">Limitación de cuotas: '+esc(data['network_limitation'])+'</p>'
         report.write_text(content.replace('</header>',notice+'</header>',1),encoding='utf-8')
     if bridge:
-        content=report.read_text(encoding='utf-8').replace('Betano no verificado por restricción de red.', 'Betano capturado mediante Chrome asistido en la WS de casa; ver trazabilidad separada.')
+        content=report.read_text(encoding='utf-8').replace('Betano no verificado por restricción de red.', 'Betano capturado mediante '+esc(capture_provenance)+'; ver trazabilidad separada.')
         captured=[datetime.fromisoformat(q['observed_at'].replace('Z','+00:00')).astimezone(ZoneInfo('America/Lima')) for q in bridge]
         cut=datetime.fromisoformat(data['manual_review_completed_at'].replace('Z','+00:00')).astimezone(ZoneInfo('America/Lima'))
         notice='<p class="meta">Revisión al corte: '+esc(cut.strftime('%d/%m/%Y %H:%M:%S'))+' Perú · Capturas Betano: '+esc(min(captured).strftime('%H:%M:%S'))+'–'+esc(max(captured).strftime('%H:%M:%S'))+' Perú. Informe estático: precios no en vivo, revalidar después de 10 minutos desde cada captura.</p>'
         content=content.replace('</header>',notice+'</header>',1)
         columns=['partido','market_label','period','selection_label','odds','observed_at','estado','betano_event_url']
         titles=['Partido','Mercado original','Período','Selección original','Cuota Betano observada','Captura UTC original','Vigencia al corte','Fuente pública']
-        section='<section class="card panel" data-view="auditoria" hidden><h2>Betano · Chrome asistido en WS casa</h2><p>Cuotas observadas, no en vivo. Las vencidas o sin equivalencia exacta no generan picks ni EV accionable. La importación no renueva su hora. Promociones excluidas.</p><div style="overflow:auto"><table><thead><tr>'+''.join('<th>'+esc(x)+'</th>' for x in titles)+'</tr></thead><tbody>'+''.join('<tr>'+''.join('<td>'+esc(q.get(k))+'</td>' for k in columns)+'</tr>' for q in bridge)+'</tbody></table></div></section>'
+        section='<section class="card panel" data-view="auditoria" hidden><h2>Betano · '+esc(capture_provenance)+'</h2><p>Cuotas observadas, no en vivo. Las vencidas o sin equivalencia exacta no generan picks ni EV accionable. La importación no renueva su hora. Promociones excluidas.</p><div style="overflow:auto"><table><thead><tr>'+''.join('<th>'+esc(x)+'</th>' for x in titles)+'</tr></thead><tbody>'+''.join('<tr>'+''.join('<td>'+esc(q.get(k))+'</td>' for k in columns)+'</tr>' for q in bridge)+'</tbody></table></div></section>'
         report.write_text(content.replace('</body>',section+'</body>'),encoding='utf-8')
     organize_audit(report)
     # Include original observed prices in separate CSV columns, never as current odds.
@@ -279,7 +280,7 @@ def finish_review(data,source,target,day,presentation_only=False):
             row.update(dict(zip(extra,[q['casa'],q['cuota_observada'],q['actualizacion_proveedor'],q['consulta'],q['estado']])))
         if bridge:
             b=next((b for b in bridge if b['partido']==row.get('partido') and b.get('key')==row.get('key') and b.get('key')),None)
-            if b: row.update(dict(zip(bridge_extra,[b['odds'],b['observed_at'],b['estado'],'Chrome asistido · WS casa'])))
+            if b: row.update(dict(zip(bridge_extra,[b['odds'],b['observed_at'],b['estado'],capture_provenance])))
     with csvfile.open('w',encoding='utf-8-sig',newline='') as f:
         writer=csv.DictWriter(f,fieldnames=names+extra+bridge_extra); writer.writeheader(); writer.writerows(rows)
     from db.performance_store import PerformanceStore
